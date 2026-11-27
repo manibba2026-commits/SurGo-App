@@ -271,9 +271,11 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
       final place = await _service.reverseGeocode(point);
       if (!mounted || generation != _generation) return;
       setState(() {
+        // Use the full reverse-geocoded address, not a coordinate fallback
+        // or a shortened label, so the saved location carries the real address.
         _pinLabel = place == null
-            ? _coordinateLabel(point)
-            : _compact(place.label);
+            ? 'Pinned location · ${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)}'
+            : place.label;
         _pinBarangay =
             _barangayFromText(place?.label ?? '') ?? _pinBarangay;
         _resolvingPin = false;
@@ -545,7 +547,7 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
                       onTap: () => Navigator.pop(
                         context,
                         _choice(
-                          _compact(place.label),
+                          place.label,
                           place.point,
                           _barangayFromText(place.label),
                         ),
