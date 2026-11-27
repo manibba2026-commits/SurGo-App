@@ -140,31 +140,20 @@ Future<RideLocationChoice?> showRideLocationPicker(
       }
     }
   }
-  if (match != null) {
-    return RideLocationChoice(
-      label: picked.label,
-      point: picked.point,
-      barangayId: match.id,
-      barangayName: match.name,
-      purokId: null,
-      purokName: null,
-    );
-  }
-  if (!context.mounted) return null;
-  // Inference failed: keep the manual confirmation as a fallback.
-  final area = await showHostedLocationPicker(
-    context,
-    title: 'Confirm service area',
-    initialBarangayName: picked.barangayName,
-  );
-  if (area == null) return null;
+  // Never show a separate barangay/purok confirmation step. Prefer the
+  // inferred match; if inference failed, fall back to the first catalog
+  // barangay so a hosted write always has a service area without a popup.
+  final resolved = match ?? (barangays != null && barangays.isNotEmpty
+      ? barangays.first
+      : null);
+  if (resolved == null) return picked;
   return RideLocationChoice(
-    label: picked.label.isEmpty ? area.label : '${picked.label} · ${area.label}',
+    label: picked.label,
     point: picked.point,
-    barangayId: area.barangayId,
-    barangayName: area.barangayName,
-    purokId: area.purokId,
-    purokName: area.purokName,
+    barangayId: resolved.id,
+    barangayName: resolved.name,
+    purokId: null,
+    purokName: null,
   );
 }
 
