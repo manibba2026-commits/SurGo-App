@@ -198,6 +198,7 @@ class SupabaseVehicleRepository implements VehicleRepository {
     final writer = _requireWriter();
     final storage = _requireStorage();
     final uploaded = <String>[];
+    var committed = false;
     try {
       final paths = <String>[];
       for (var i = 0; i < photos.length; i++) {
@@ -228,6 +229,7 @@ class SupabaseVehicleRepository implements VehicleRepository {
           'p_photo_paths': paths,
         },
       );
+      committed = true;
       final id = result is String ? result : result?.toString();
       if (id == null || id.isEmpty) {
         throw RepositoryFailure.invalidData(
@@ -243,10 +245,9 @@ class SupabaseVehicleRepository implements VehicleRepository {
       }
       return record;
     } catch (_) {
-      // The RPC never ran (or did not commit), so every uploaded object is an
-      // orphan. Removing them here keeps the bucket from accumulating files the
-      // owner cannot see.
-      await _removeQuietly(storage, uploaded);
+      // Only a request that never committed leaves orphan objects. A read-back
+      // failure after the row exists must keep the photos the row references.
+      if (!committed) await _removeQuietly(storage, uploaded);
       rethrow;
     }
   }
@@ -265,6 +266,7 @@ class SupabaseVehicleRepository implements VehicleRepository {
     if (existing == null) throw RepositoryFailure.notFound();
 
     final uploaded = <String>[];
+    var committed = false;
     try {
       final newPaths = <String>[];
       for (var i = 0; i < photos.length; i++) {
@@ -307,6 +309,11 @@ class SupabaseVehicleRepository implements VehicleRepository {
           'p_photo_paths': photoPaths,
         },
       );
+      committed = true;
+
+      // The row no longer references these paths. Remove them before the
+      // read-back so a failed read cannot leave broken references behind.
+      await _removeQuietly(storage, removePhotoPaths);
 
       final record = await fetchVehicle(vehicleId);
       if (record == null) {
@@ -314,10 +321,11 @@ class SupabaseVehicleRepository implements VehicleRepository {
           'The vehicle was saved but could not be read back.',
         );
       }
-      await _removeQuietly(storage, removePhotoPaths);
       return record;
     } catch (_) {
-      await _removeQuietly(storage, uploaded);
+      // A request that never committed leaves its new uploads orphaned; a
+      // committed request keeps the photos its row now references.
+      if (!committed) await _removeQuietly(storage, uploaded);
       rethrow;
     }
   }

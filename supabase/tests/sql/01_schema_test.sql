@@ -13,7 +13,8 @@ declare
     'cash_fee_remittances', 'cash_collections', 'cash_payment_disputes',
     'platform_fee_receivables', 'provider_fee_remittances',
     'notifications', 'device_tokens', 'admin_audit_logs', 'attachments',
-    'rider_presence'
+    'rider_presence',
+    'saved_places', 'favorite_riders', 'favorite_vehicles'
   ];
   missing_tables text[];
   rls_tables integer;
@@ -39,8 +40,8 @@ begin
   );
 
   perform public.test_assert(
-    (select count(*) from pg_tables where schemaname = 'public') = 32,
-    'expected exactly 32 public tables'
+    (select count(*) from pg_tables where schemaname = 'public') = 35,
+    'expected exactly 35 public tables'
   );
 
   select count(*) into rls_tables
@@ -50,7 +51,7 @@ begin
      and c.relkind = 'r'
      and c.relrowsecurity;
 
-  perform public.test_assert(rls_tables = 32, 'RLS must be enabled on all 32 tables');
+  perform public.test_assert(rls_tables = 35, 'RLS must be enabled on all 35 tables');
 
   select count(*) into enum_count
     from pg_type t
@@ -66,8 +67,8 @@ begin
      and tgname like '%_set_updated_at';
 
   perform public.test_assert(
-    updated_at_triggers = 25,
-    'expected 25 updated_at triggers, found ' || updated_at_triggers
+    updated_at_triggers = 28,
+    'expected 28 updated_at triggers, found ' || updated_at_triggers
   );
 
   select count(*) into auth_triggers

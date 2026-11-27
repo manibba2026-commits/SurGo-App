@@ -450,9 +450,13 @@ class _LiveTripScreenState extends State<LiveTripScreen> {
             showUserLocation: false,
             interactive: true,
             cameraPadding: const EdgeInsets.fromLTRB(24, 80, 24, 20),
-            route: tripRoute,
+            route: [pickupPoint, destinationPoint],
             routeIsEstimate: state.rideRouting.route == null,
-            routeColor: AppColors.success,
+            routeColor: const Color(0xFF4A90E2),
+            secondaryRoute: hostedPosition != null
+                ? [pickupPoint, hostedPosition]
+                : const <MapPoint>[],
+            secondaryRouteColor: AppColors.success,
           ),
           sheet: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 18),

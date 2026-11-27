@@ -492,6 +492,18 @@ void main() {
       expect(unreadDots(), findsNothing);
     });
 
+    testWidgets('a card expands to show its detail rows', (tester) async {
+      await open(tester, const NotificationsScreen());
+
+      await tester.tap(find.byType(SbTintedCard).first);
+      await land(tester);
+
+      expect(find.text('Type'), findsOneWidget);
+      expect(find.text('Received'), findsOneWidget);
+      expect(find.text('Status'), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^(Read|Unread)$')), findsOneWidget);
+    });
+
     testWidgets('a Supabase build lists the rows it was given, not the seed', (
       tester,
     ) async {

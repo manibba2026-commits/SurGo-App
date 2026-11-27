@@ -11,6 +11,7 @@ import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
 import '../widgets/repository_states.dart';
 import '../widgets/surfaces.dart';
+import 'active_rental_screen.dart';
 import 'pasuyo_task_screen.dart';
 
 /// Which service the Activity list is showing.
@@ -212,8 +213,22 @@ class _ActivityScreenState extends State<ActivityScreen> {
                 EdgeInsets.fromLTRB(18, 10, 18, widget.embedded ? 90 : 24),
             itemCount: records.length,
             separatorBuilder: (_, __) => const SizedBox(height: 10),
-            itemBuilder: (context, i) =>
-                _rentalCard(rentalHistoryFromRecord(records[i])),
+            itemBuilder: (context, i) {
+              final record = records[i];
+              // A booking that is still moving belongs on the live rental
+              // screen, the same one Home opens; finished history stays here.
+              return _rentalCard(
+                rentalHistoryFromRecord(record),
+                onTap: record.status.isTerminal
+                    ? null
+                    : () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ActiveRentalScreen(rentalId: record.id),
+                          ),
+                        ),
+              );
+            },
           );
         },
       );
@@ -228,9 +243,10 @@ class _ActivityScreenState extends State<ActivityScreen> {
     );
   }
 
-  Widget _rentalCard(RentalHistoryItem r) {
+  Widget _rentalCard(RentalHistoryItem r, {VoidCallback? onTap}) {
     return SbTintedCard(
       tone: SbTone.rent,
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

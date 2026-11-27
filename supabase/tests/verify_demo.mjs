@@ -156,8 +156,18 @@ check('wallet ledgers end at account balance', bal.rows[0].n, 0);
 
 const fees = await db.query(
   `select count(*)::int as n from public.service_transactions
-   where platform_fee_centavos <> 0 or platform_revenue_centavos <> 0`);
-check('no platform fees charged', fees.rows[0].n, 0);
+    where service_type <> 'pasuyo'
+      and (platform_fee_centavos <> 0 or platform_revenue_centavos <> 0)`);
+check('no platform fees charged outside the pasuyo add-on', fees.rows[0].n, 0);
+
+const pasuyoFees = await db.query(
+  `select count(*)::int as n from public.service_transactions
+    where service_type = 'pasuyo'
+      and (platform_fee_centavos <> 1000
+        or platform_revenue_centavos <> 1000
+        or fee_mode <> 'customer_addon'
+        or fee_type <> 'fixed')`);
+check('pasuyo keeps its ₱10 fixed customer add-on', pasuyoFees.rows[0].n, 0);
 
 const banned = await db.query(
   `select count(*)::int as n from auth.users
@@ -264,9 +274,10 @@ check('every demo-linked history row is marked simulated', unmarked.rows[0].n, 0
 
 const actualRevenue = await db.query(
   `select count(*)::int as n from public.service_transactions
-   where is_simulated and (platform_fee_centavos <> 0
-     or platform_revenue_centavos <> 0)`);
-check('demo settlements carry no platform revenue', actualRevenue.rows[0].n, 0);
+    where is_simulated and service_type <> 'pasuyo'
+      and (platform_fee_centavos <> 0
+        or platform_revenue_centavos <> 0)`);
+check('demo settlements carry no platform revenue outside pasuyo', actualRevenue.rows[0].n, 0);
 
 const stale = await db.query(
   `select count(*)::int as n from public.ride_requests rr
@@ -295,9 +306,124 @@ const timeline = await db.query(`
                       where e.ride_id = rr.id)`);
 check('every simulated ride has a status timeline', timeline.rows[0].n, 0);
 
+// ---------------------------------------------------------------------------
+// Gap fills and personal lists. These are additive seeds applied after the
+// base demo data; each runs twice to prove a rerun changes nothing.
+// ---------------------------------------------------------------------------
+console.log('Gap fills and personal lists:');
+for (const seed of ['demo-account-fixes.sql', 'demo-saved-places.sql']) {
+  const sql = fs.readFileSync(path.join(supabaseDir, seed), 'utf8');
+  for (const pass of [1, 2]) {
+    try {
+      await db.exec(sql);
+    } catch (e) {
+      throw new Error(`${seed} pass ${pass} failed: ${e.message}`);
+    }
+  }
+}
+
+const coverage = await db.query(`
+  select
+    (select count(*)::int from public.user_roles ur
+      where ur.role = 'passenger' and ur.status = 'approved'
+        and not exists (select 1 from public.wallet_accounts w
+                         where w.profile_id = ur.profile_id
+                           and w.account_type = 'passenger')) as passengers,
+    (select count(*)::int from public.user_roles ur
+      where ur.role = 'earner' and ur.status = 'approved'
+        and not exists (select 1 from public.wallet_accounts w
+                         where w.profile_id = ur.profile_id
+                           and w.account_type = 'earner')) as earners,
+    (select count(*)::int from public.user_roles ur
+      where ur.role = 'vehicle_owner' and ur.status = 'approved'
+        and not exists (select 1 from public.wallet_accounts w
+                         where w.profile_id = ur.profile_id
+                           and w.account_type = 'provider')) as providers,
+    (select count(*)::int from public.user_roles ur
+      where ur.role = 'earner' and ur.status = 'approved'
+        and not exists (select 1 from public.provider_profiles pp
+                         where pp.profile_id = ur.profile_id)) as provider_profiles`);
+check(
+  'every approved passenger has a passenger wallet',
+  coverage.rows[0].passengers, 0
+);
+check(
+  'every approved earner has an earner wallet',
+  coverage.rows[0].earners, 0
+);
+check(
+  'every approved vehicle owner has a provider wallet',
+  coverage.rows[0].providers, 0
+);
+check(
+  'every approved earner has a provider profile',
+  coverage.rows[0].provider_profiles, 0
+);
+
+const replay = await db.query(`
+  select count(*)::int as n from public.wallet_accounts w
+   where w.balance_centavos <> coalesce((
+     select sum(case when t.direction = 'credit'
+                     then t.amount_centavos else -t.amount_centavos end)
+       from public.wallet_transactions t
+      where t.wallet_account_id = w.id
+   ), 0)
+   or w.balance_centavos < 0`);
+check('every wallet replays from its ledger after the gap fill', replay.rows[0].n, 0);
+
+const opening = await db.query(`
+  select count(*)::int as seeded,
+         count(*) filter (where ledger_rows <> 1)::int as bad
+    from public.wallet_accounts w
+    join lateral (
+      select count(*)::int as ledger_rows
+        from public.wallet_transactions t
+       where t.wallet_account_id = w.id
+         and t.external_reference = 'demo-seed/opening'
+    ) o on true
+   where o.ledger_rows > 0`);
+check('seeded wallets carry exactly one opening credit row',
+  opening.rows[0].bad, 0);
+
+const lists = await db.query(`
+  select
+    (select count(*)::int from public.saved_places) as places,
+    (select count(*)::int from public.favorite_riders) as riders,
+    (select count(*)::int from public.favorite_vehicles) as vehicles,
+    (select count(*)::int from public.saved_places sp
+      join public.profiles p on p.id = sp.profile_id
+      where p.account_status = 'suspended') as suspended_places,
+    (select count(*)::int from public.favorite_riders fr
+      join public.profiles p on p.id = fr.profile_id
+      where p.account_status = 'suspended') as suspended_favorites,
+    (select count(*)::int from public.saved_places
+      where barangay_id is null) as placeless_barangays`);
+check('saved places seeded for the demo roster', lists.rows[0].places, 37);
+check('favorite riders seeded', lists.rows[0].riders, 3);
+check('favorite vehicles seeded', lists.rows[0].vehicles, 2);
+check('a suspended account owns no saved place', lists.rows[0].suspended_places, 0);
+check('a suspended account owns no favorite', lists.rows[0].suspended_favorites, 0);
+check('every seeded saved place pins a barangay', lists.rows[0].placeless_barangays, 0);
+
+const pairs = await db.query(`
+  select count(*)::int as n from public.favorite_riders fr
+    join public.profiles o on o.id = fr.profile_id
+    join public.profiles r on r.id = fr.rider_profile_id
+   where (o.phone, r.phone) in
+     (('+639170000010', '+639170000011'),
+      ('+639170000010', '+639170000002'),
+      ('+639170000016', '+639170000002'))`);
+check('the demo favorite rider pairs match the offline seed', pairs.rows[0].n, 3);
+
+const vehicleStars = await db.query(`
+  select count(*)::int as n from public.favorite_vehicles fv
+    join public.vehicles v on v.id = fv.vehicle_id
+   where v.plate_number in ('NGD 5521', 'NGD 7714')`);
+check('the demo favorite vehicles match the offline seed', vehicleStars.rows[0].n, 2);
+
 await db.close();
 console.log(
   process.exitCode
     ? '\nDEMO VERIFY FAILED'
-    : '\nDEMO VERIFY PASSED: migrations + seed + demo-data x2, all invariants hold',
+    : '\nDEMO VERIFY PASSED: migrations + seed + demo-data x2 + gap fills x2, all invariants hold',
 );

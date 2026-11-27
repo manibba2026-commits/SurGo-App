@@ -232,7 +232,7 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
     });
   }
 
-  Future<void> _reverse(MapPoint point) async {
+  Future<void> _reverse(MapPoint point, {bool autoClose = false}) async {
     final generation = ++_generation;
     setState(() {
       _pin = point;
@@ -240,7 +240,17 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
       _pinLabel = _labelForPoint(point, null);
       _resolvingPin = widget.hosted;
     });
-    if (!widget.hosted) return;
+    if (!widget.hosted) {
+      // Non-hosted builds have no reverse geocoder: confirm immediately with
+      // the coordinate label instead of waiting on a network round trip.
+      if (autoClose && mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Navigator.pop(context, _choice(_pinLabel, _pin, _pinBarangay));
+        });
+      }
+      return;
+    }
     try {
       final place = await _service.reverseGeocode(point);
       if (!mounted || generation != _generation) return;
@@ -252,9 +262,21 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
             _barangayFromText(place?.label ?? '') ?? _pinBarangay;
         _resolvingPin = false;
       });
+      if (autoClose && mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Navigator.pop(context, _choice(_pinLabel, _pin, _pinBarangay));
+        });
+      }
     } on RepositoryFailure {
       if (!mounted || generation != _generation) return;
       setState(() => _resolvingPin = false);
+      if (autoClose && mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Navigator.pop(context, _choice(_pinLabel, _pin, _pinBarangay));
+        });
+      }
     }
   }
 
@@ -410,8 +432,8 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
                   initialZoom: 14.5,
                   cameraPadding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
                   showUserLocation: true,
-                  onMapTap: _reverse,
-                  onMapLongPress: _reverse,
+                  onMapTap: (point) => _reverse(point, autoClose: true),
+                  onMapLongPress: (point) => _reverse(point, autoClose: true),
                   markers: [
                     if (_pin != null)
                       SurgoMapMarker(

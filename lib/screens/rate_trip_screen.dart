@@ -95,6 +95,7 @@ class RateTripScreen extends StatelessWidget {
                               trips: driver.trips,
                               vehicleType: driver.vehicleType,
                               plate: driver.plate,
+                              riderProfileId: driver.riderProfileId,
                             ),
                             child: SizedBox(
                               width: 40,

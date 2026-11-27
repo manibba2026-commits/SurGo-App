@@ -133,6 +133,11 @@ class SurgoMap extends StatefulWidget {
   /// request is still being arranged; active trips pass the success green.
   final Color routeColor;
 
+  /// Optional second route drawn on top of [route] (e.g. the live rider
+  /// position line). It is always drawn in full and never replaces [route].
+  final List<MapPoint> secondaryRoute;
+  final Color? secondaryRouteColor;
+
   /// Native map gestures. Inline previews disable these so a drag that lands
   /// on the map scrolls the surrounding form instead of panning the map.
   final bool panEnabled;
@@ -169,6 +174,8 @@ class SurgoMap extends StatefulWidget {
     this.route = const [],
     this.routeIsEstimate = false,
     this.routeColor = _kRouteBlue,
+    this.secondaryRoute = const [],
+    this.secondaryRouteColor,
     this.panEnabled = true,
     this.zoomEnabled = true,
     this.rotateEnabled = true,
@@ -544,6 +551,33 @@ class _SurgoMapState extends State<SurgoMap>
             width: 4,
             dashArray: dashes,
           ),
+          if (widget.secondaryRoute.length >= 2)
+            ml.PolylineLayer(
+              polylines: [
+                ml.Feature<ml.LineString>(
+                  id: 'surgo-secondary-route',
+                  geometry: ml.LineString.from(
+                    widget.secondaryRoute.map(_geographic),
+                  ),
+                ),
+              ],
+              color: (widget.secondaryRouteColor ?? AppColors.success)
+                  .withValues(alpha: 0.18),
+              width: 10,
+            ),
+          if (widget.secondaryRoute.length >= 2)
+            ml.PolylineLayer(
+              polylines: [
+                ml.Feature<ml.LineString>(
+                  id: 'surgo-secondary-route',
+                  geometry: ml.LineString.from(
+                    widget.secondaryRoute.map(_geographic),
+                  ),
+                ),
+              ],
+              color: widget.secondaryRouteColor ?? AppColors.success,
+              width: 4,
+            ),
         ],
         children: [
           ml.WidgetLayer(
@@ -618,6 +652,8 @@ class _SurgoMapState extends State<SurgoMap>
               route: drawnRoute,
               routeIsEstimate: widget.routeIsEstimate,
               routeColor: widget.routeColor,
+               secondaryRoute: widget.secondaryRoute,
+               secondaryRouteColor: widget.secondaryRouteColor,
             ),
           ),
           for (final marker in widget.markers)
@@ -1293,27 +1329,18 @@ class _PreviewPainter extends CustomPainter {
   final List<MapPoint> route;
   final bool routeIsEstimate;
   final Color routeColor;
+  final List<MapPoint> secondaryRoute;
+  final Color? secondaryRouteColor;
   const _PreviewPainter({
     required this.frame,
     required this.route,
     required this.routeIsEstimate,
     required this.routeColor,
+    this.secondaryRoute = const [],
+    this.secondaryRouteColor,
   });
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawColor(const Color(0xFF171B21), BlendMode.src);
-    final gridPaint = Paint()
-      ..color = const Color(0xFF252B33)
-      ..strokeWidth = 1;
-    final step = math.pow(2, -frame.zoom.round()) / 8 * frame.scale;
-    final origin = frame.screenCenter - _worldPoint(frame.center) * frame.scale;
-    for (var x = origin.dx % step; x < size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
-    }
-    for (var y = origin.dy % step; y < size.height; y += step) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-    }
+  void _drawRouteLine(Canvas canvas, List<MapPoint> route, Color color, {bool estimate = false}) {
     if (route.length < 2) return;
     final first = frame.project(route.first);
     final path = Path()..moveTo(first.dx, first.dy);
@@ -1322,7 +1349,7 @@ class _PreviewPainter extends CustomPainter {
       path.lineTo(offset.dx, offset.dy);
     }
     var drawnPath = path;
-    if (routeIsEstimate) {
+    if (estimate) {
       drawnPath = Path();
       for (final metric in path.computeMetrics()) {
         for (var distance = 0.0; distance < metric.length; distance += 16) {
@@ -1338,8 +1365,8 @@ class _PreviewPainter extends CustomPainter {
         drawnPath,
         Paint()
           ..color = width == 10
-              ? routeColor.withValues(alpha: 0.18)
-              : routeColor
+              ? color.withValues(alpha: 0.18)
+              : color
           ..style = PaintingStyle.stroke
           ..strokeWidth = width
           ..strokeCap = StrokeCap.round,
@@ -1348,9 +1375,33 @@ class _PreviewPainter extends CustomPainter {
   }
 
   @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawColor(const Color(0xFF171B21), BlendMode.src);
+    final gridPaint = Paint()
+      ..color = const Color(0xFF252B33)
+      ..strokeWidth = 1;
+    final step = math.pow(2, -frame.zoom.round()) / 8 * frame.scale;
+    final origin = frame.screenCenter - _worldPoint(frame.center) * frame.scale;
+    for (var x = origin.dx % step; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (var y = origin.dy % step; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+    _drawRouteLine(canvas, route, routeColor, estimate: routeIsEstimate);
+    _drawRouteLine(
+      canvas,
+      secondaryRoute,
+      secondaryRouteColor ?? AppColors.success,
+    );
+  }
+
+  @override
   bool shouldRepaint(covariant _PreviewPainter oldDelegate) =>
       oldDelegate.frame != frame ||
       oldDelegate.route != route ||
       oldDelegate.routeIsEstimate != routeIsEstimate ||
-      oldDelegate.routeColor != routeColor;
+      oldDelegate.routeColor != routeColor ||
+      oldDelegate.secondaryRoute != secondaryRoute ||
+      oldDelegate.secondaryRouteColor != secondaryRouteColor;
 }
