@@ -307,7 +307,7 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
       );
       return;
     }
-    await _reverse(point, autoClose: true);
+    await _reverse(point);
   }
 
   RideLocationChoice _choice(String label, MapPoint? point, String? barangay) {
@@ -448,8 +448,8 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
                   initialZoom: 14.5,
                   cameraPadding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
                   showUserLocation: true,
-                  onMapTap: (point) => _reverse(point, autoClose: true),
-                  onMapLongPress: (point) => _reverse(point, autoClose: true),
+                  onMapTap: _reverse,
+                  onMapLongPress: _reverse,
                   markers: [
                     if (_pin != null)
                       SurgoMapMarker(
