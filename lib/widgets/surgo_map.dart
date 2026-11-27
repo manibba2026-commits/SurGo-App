@@ -429,12 +429,10 @@ class _SurgoMapState extends State<SurgoMap>
           : [..._route, ...widget.markers.map((m) => m.position)],
       padding: widget.cameraPadding + pinPadding,
     );
-    if (!_mapSize.isEmpty) {
-      // Keep the fitted offline camera until an intentional fit or gesture.
-      // Rider positions must not recompute bounds on every rebuild.
-      _previewCenter ??= frame.center;
-      _previewZoom ??= frame.zoom;
-    }
+    // The fitted camera is cached in `_fitCamera` (post-frame / map-created),
+    // not here: mutating `_previewCenter`/`_previewZoom` during `build` ran on
+    // every animation frame and fed the route animation back into the camera,
+    // which made the map re-fit (and re-init) unpredictably.
     return frame;
   }
 
@@ -447,6 +445,11 @@ class _SurgoMapState extends State<SurgoMap>
   Future<void> _fitCamera() async {
     if (_mapSize.isEmpty) return;
     final frame = _frame;
+    // Cache the fitted camera here, outside of `build`, so rider/route
+    // animation frames cannot mutate it (which previously cascaded into
+    // repeated camera fits and map re-inits).
+    _previewCenter ??= frame.center;
+    _previewZoom ??= frame.zoom;
     await _mapController?.moveCamera(
       center: _geographic(frame.center),
       zoom: frame.zoom,
