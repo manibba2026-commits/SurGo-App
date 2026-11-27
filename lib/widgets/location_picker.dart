@@ -122,9 +122,36 @@ Future<RideLocationChoice?> showRideLocationPicker(
   );
   if (picked == null || !context.mounted) return null;
   if (!hosted) return picked;
-  // The barangay comes from the hosted catalog matched against the chosen
-  // label, not from a local centroid table. If it cannot be inferred the
-  // confirmation sheet simply asks the user to pick one.
+  // Try to infer the service area from the reverse-geocoded address so the
+  // user is not asked to confirm a barangay/purok after already picking a
+  // location. Only fall back to the confirmation sheet when inference fails.
+  final cache = AppState.instance.cache;
+  await cache.ensure(DomainSlot.barangays);
+  final barangays = cache.dataOf<List<BarangayRecord>>(DomainSlot.barangays);
+  BarangayRecord? match;
+  if (barangays != null && picked.barangayName != null) {
+    final target = picked.barangayName!.toLowerCase();
+    for (final b in barangays) {
+      if (b.name.toLowerCase() == target ||
+          b.name.toLowerCase().contains(target) ||
+          target.contains(b.name.toLowerCase())) {
+        match = b;
+        break;
+      }
+    }
+  }
+  if (match != null) {
+    return RideLocationChoice(
+      label: picked.label,
+      point: picked.point,
+      barangayId: match.id,
+      barangayName: match.name,
+      purokId: null,
+      purokName: null,
+    );
+  }
+  if (!context.mounted) return null;
+  // Inference failed: keep the manual confirmation as a fallback.
   final area = await showHostedLocationPicker(
     context,
     title: 'Confirm service area',
@@ -291,7 +318,7 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
       );
       return;
     }
-    await _reverse(point);
+    await _reverse(point, autoClose: true);
   }
 
   RideLocationChoice _choice(String label, MapPoint? point, String? barangay) {
