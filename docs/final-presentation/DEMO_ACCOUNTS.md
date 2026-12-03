@@ -10,7 +10,7 @@
 | Surface | Account | How it signs in | Usable for the defense? |
 | --- | --- | --- | --- |
 | Offline demo build | Existing seed identities ACC003 / ACC006 / ACC002 / ACC007 | Account number or phone + OTP `123456`, then a device PIN | **Yes**, with `--dart-define=SURGO_DEMO_AUTH=true` |
-| Flutter app (normal build) | 19 fictional demo people | Philippine mobile number + their own server-verified 6-digit PIN | **Yes** — all 19 provisioned and verified 2026-11-11; PINs kept privately |
+| Flutter app (normal build) | 19 fictional demo people (18 active, 1 suspended) | Philippine mobile number + their own server-verified 6-digit PIN | **Yes** — all 19 have PIN rows; 18 are unbanned. Re-verified 2026-12-03; PINs kept privately |
 | Flutter app (normal build) | Real phone registration | PH mobile number + SMS OTP | **Yes**, after registering on the demo device |
 | Flutter app (normal build) | Google account | Google OAuth through Supabase | **Yes**, once the OAuth redirect URI and test user are configured |
 | Admin dashboard | Operator's account | Email + password in Supabase Auth | **Yes**, password known only to the operator |
@@ -18,6 +18,52 @@
 The 19 demo people have email addresses so the hosted rows and dashboard are
 complete, but **no email password is created, issued, or required for demo
 login**. Their sign-in credential is phone + PIN.
+
+## Quick switch for the demo (verified against Supabase 2026-12-03)
+
+Current hosted state: **19 demo people** exist, **18 are active and unbanned**,
+and **Junel Ramos is suspended and banned**. All 19 have a PIN row, and the
+`demo-login` Edge Function is deployed and active.
+
+**To switch accounts:** **Profile → Sign out** → on the sign-in screen tap
+**Continue with Demo** → enter the **Demo phone number** (for example
+`09170000002`) and the **Demo PIN** → **Sign in**. A successful sign-in opens
+that person's dashboard directly; hosted demo identities do not ask for a second
+device PIN.
+
+**PINs are private and are not in this repository.** They live in the file the
+provisioning tool wrote outside the repo:
+
+`%USERPROFILE%\surgo-demo-credentials\demo-pins-<stamp>.json`
+
+Open the latest one before the demo and keep it off-screen while presenting:
+
+```powershell
+notepad (Get-ChildItem "$env:USERPROFILE\surgo-demo-credentials\demo-pins-*.json" |
+  Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+```
+
+### Recommended accounts by demo role
+
+Use these prepared people so the demo does not depend on changing roles live.
+Approved roles are from `public.user_roles`; capabilities are from
+`public.provider_profiles.capabilities`.
+
+| Demo role | Use this person | Phone | Approved roles | Capabilities / listings |
+| --- | --- | --- | --- | --- |
+| Passenger | Nena Villareal | `+63 917 000 0016` | passenger | Passenger-only, clean starting account |
+| Rider (rides) | Bebot Lim | `+63 917 000 0002` | passenger, earner | rides, deliveries |
+| Rider + Pasuyo | Carlo Mendoza | `+63 917 000 0003` | passenger, earner | rides, errands |
+| Rider + Pasuyo + deliveries | Jr Derigay | `+63 917 000 0010` | passenger, earner, rider, vehicle_owner | rides, errands, deliveries; 8 vehicles |
+| Vehicle owner (motorcycle/van) | Grace Ann Villaflor | `+63 917 000 0007` | passenger, vehicle_owner | 2 active: Honda Click 125i, Suzuki Ertiga |
+| Vehicle owner (truck/SUV) | Danilo Cruz | `+63 917 000 0004` | passenger, vehicle_owner | 2 active: Isuzu D-Max, Toyota Fortuner |
+| Suspended-account test | Junel Ramos | `+63 917 000 0011` | passenger, earner | Must be refused even with the right PIN |
+
+> **Role note:** most earners carry the `earner` role, not `rider`. The app opens
+> Rider mode for either `rider` **or** `earner` (`AppState.availableModes`).
+> `provider_profiles.capabilities` then decides whether that account sees rides,
+> errands/deliveries, or both. Approving `earner` is what unlocks Rider mode;
+> holding only `passenger` does not, even when a provider profile exists.
 
 ## Offline presentation build
 
@@ -95,7 +141,7 @@ The admin dashboard uses the operator's real Supabase account:
 Do not write this account's email or password into a tracked file. Supply the
 credentials out-of-band at the defense.
 
-## 4. Hosted demo login: phone + PIN (deployed and provisioned 2026-11-11)
+## 4. Hosted demo login: phone + PIN (provisioned 2026-11-11, live-verified 2026-12-03)
 
 ### Architecture
 
@@ -106,7 +152,7 @@ credentials out-of-band at the defense.
 | Login endpoint | `supabase/functions/demo-login` (`verify_jwt = false`) | Normalizes the phone, reserves an attempt atomically, verifies the PIN, checks account status, and returns a GoTrue session |
 | SMS hook | `supabase/functions/send-sms` + `demo_numbers.ts` | Refuses every demo number before Semaphore is called; real-user OTP delivery is unchanged |
 | App client | `SupabaseAuthRepository.signInWithDemoPin` | Calls the function and adopts the returned session with `recoverSession` |
-| App screen | **Use demo phone + PIN** on the sign-in screen | Only shown when the hosted provider is installed; the offline demo build keeps its account-number + OTP flow |
+| App screen | **Continue with Demo** on the sign-in screen | Opens the hosted demo phone + PIN form; the offline demo build keeps its account-number + OTP flow instead |
 | Provisioning | `supabase/tools/provision_demo_accounts.mjs` | Dry-run by default; updates the 19 existing auth rows and writes each PIN hash |
 | Unlock | same tool, `--unlock --credentials <file>` | Clears a lockout without rotating the PIN; needs the service key and its own confirmation token |
 | Verifier | `supabase/tools/verify_demo_accounts.mjs` | Signs every demo account in and re-checks role and row isolation |
@@ -212,40 +258,49 @@ never appears in the app. The PIN file is created with owner-only permissions,
 is refused inside the repository and in synced folders, and is never
 overwritten.
 
-In the Flutter app, choose **Use demo phone + PIN** on the sign-in screen and
-enter the number in `09XXXXXXXXX` or `+639XXXXXXXXX` form; both normalize to
-E.164. A successful sign-in opens the dashboard directly — demo identities do
-not show a second device PIN. **Profile → Account Settings** therefore omits the
-App PIN tile for them.
+In the Flutter app, tap **Continue with Demo** on the sign-in screen, then enter
+the **Demo phone number** in `09XXXXXXXXX` or `+639XXXXXXXXX` form and the
+**Demo PIN**; both phone forms normalize to E.164. A successful sign-in opens the
+dashboard directly — demo identities do not show a second device PIN.
+**Profile → Account Settings** therefore omits the App PIN tile for them.
 
-### Complete 19-person mapping (audited and applied 2026-11-11)
+### Complete 19-person mapping (verified live against Supabase 2026-12-03)
 
 `Account` is the offline seed account from `assets/db/accounts.json`; the eight
-archived people have none. Every hosted demo account receives the assigned
-number and the reserved `.test` address below; no seeded phone or `@email.com`
-address is retained.
+archived people have none. The phone numbers, roles, capabilities, status, and
+UUIDs below were read from the hosted project on 2026-12-03. Every hosted demo
+account uses the assigned number and reserved `.test` address; no seeded phone
+or `@email.com` address is retained.
 
-| Account | Fictional name | Profile / auth UUID | Approved roles | Phone (E.164) | Email after provisioning |
-| --- | --- | --- | --- | --- | --- |
-| *(archived)* | Alex Tan | `3f6cbb9b-9a43-af30-7d51-03f3a179499f` | passenger, vehicle_owner | `+639170000001` | alex.tan@surgo-demo.test |
-| `ACC006` | Bebot Lim | `ed2aa82a-f064-9589-b57d-24f7c1820f3f` | passenger, earner | `+639170000002` | bebot.lim@surgo-demo.test |
-| `ACC007` | Carlo Mendoza | `f0be59a4-1186-ebe9-bcbb-8ecab26716bc` | passenger, earner | `+639170000003` | carlo.mendoza@surgo-demo.test |
-| `ACC004` | Danilo Cruz | `043bb2a5-4aa9-0680-c252-0ec4aa5e5a7c` | passenger, vehicle_owner | `+639170000004` | danilo.cruz@surgo-demo.test |
-| `ACC008` | Danny Reyes | `f4ad1842-a5ff-c9e3-9b43-d141b0f0745e` | passenger, earner | `+639170000005` | danny.reyes@surgo-demo.test |
-| `ACC009` | Edwin Santillan | `e5f153af-2b86-ddcd-3ace-fb16a216a0da` | passenger | `+639170000006` | edwin.santillan@surgo-demo.test |
-| `ACC002` | Grace Ann Villaflor | `2db06d3b-a51d-e5a7-f9d7-2b459fc14694` | passenger, vehicle_owner | `+639170000007` | grace.ann.villaflor@surgo-demo.test |
-| `ACC010` | Isabella Dizon | `d3a8847f-82ba-7ea9-af85-b773c71205fb` | passenger, earner, vehicle_owner | `+639170000008` | isabella.dizon@surgo-demo.test |
-| *(archived)* | Jomar Lim | `41f801ff-8cc1-e8dc-e475-7d174f5ad610` | passenger, earner | `+639170000009` | jomar.lim@surgo-demo.test |
-| `ACC001` | Jr Derigay | `19aa7137-bdef-93ed-1610-0139c328cf0e` | passenger, earner, rider, vehicle_owner | `+639170000010` | jr.derigay@surgo-demo.test |
-| *(archived)* | Junel Ramos | `3a47be71-1288-3dd1-428b-43cd444316d6` | passenger, earner | `+639170000011` | junel.ramos@surgo-demo.test |
-| *(archived)* | Kd Sotto | `55b85eed-6ef1-a9b9-cf5d-8fec8cbfb508` | passenger, earner | `+639170000012` | kd.sotto@surgo-demo.test |
-| `ACC011` | Marco Villanueva | `c8c331f0-856a-8315-92b8-25e6a1340d1b` | passenger | `+639170000013` | marco.villanueva@surgo-demo.test |
-| *(archived)* | Marisol Cruz | `d323a372-5f50-eeb3-8704-934baaca7d82` | passenger | `+639170000014` | marisol.cruz@surgo-demo.test |
-| *(archived)* | Marlon Uy | `2bd7c3b2-e16c-3484-79fd-a1dc6483ffa2` | passenger, earner | `+639170000015` | marlon.uy@surgo-demo.test |
-| `ACC003` | Nena Villareal | `6e8dbe00-d9da-bfe0-71bc-0922bcaf5a79` | passenger | `+639170000016` | nena.villareal@surgo-demo.test |
-| *(archived)* | Rhea Puno | `d587f6ac-8df2-c405-fa63-451c7b9cde00` | passenger | `+639170000017` | rhea.puno@surgo-demo.test |
-| *(archived)* | Rico D. | `47ca4ef2-7325-73b2-2c37-d802e3595b2e` | passenger, vehicle_owner | `+639170000018` | rico.d@surgo-demo.test |
-| `ACC005` | Rosalinda Pajo | `ead213ad-285a-a69b-6a89-2f587ad3fcf5` | passenger, vehicle_owner | `+639170000019` | rosalinda.pajo@surgo-demo.test |
+| Person | Account | Profile / auth UUID | Approved roles | Earner capabilities | Status | Phone (E.164) | Email |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Alex Tan | *(archived)* | `3f6cbb9b-9a43-af30-7d51-03f3a179499f` | passenger, vehicle_owner | — | active | `+639170000001` | alex.tan@surgo-demo.test |
+| Bebot Lim | `ACC006` | `ed2aa82a-f064-9589-b57d-24f7c1820f3f` | passenger, earner | rides, deliveries | active | `+639170000002` | bebot.lim@surgo-demo.test |
+| Carlo Mendoza | `ACC007` | `f0be59a4-1186-ebe9-bcbb-8ecab26716bc` | passenger, earner | rides, errands | active | `+639170000003` | carlo.mendoza@surgo-demo.test |
+| Danilo Cruz | `ACC004` | `043bb2a5-4aa9-0680-c252-0ec4aa5e5a7c` | passenger, vehicle_owner | — | active | `+639170000004` | danilo.cruz@surgo-demo.test |
+| Danny Reyes | `ACC008` | `f4ad1842-a5ff-c9e3-9b43-d141b0f0745e` | passenger, earner | rides | active | `+639170000005` | danny.reyes@surgo-demo.test |
+| Edwin Santillan | `ACC009` | `e5f153af-2b86-ddcd-3ace-fb16a216a0da` | passenger | rides, errands, deliveries | active | `+639170000006` | edwin.santillan@surgo-demo.test |
+| Grace Ann Villaflor | `ACC002` | `2db06d3b-a51d-e5a7-f9d7-2b459fc14694` | passenger, vehicle_owner | — | active | `+639170000007` | grace.ann.villaflor@surgo-demo.test |
+| Isabella Dizon | `ACC010` | `d3a8847f-82ba-7ea9-af85-b773c71205fb` | passenger, earner, vehicle_owner | rides | active | `+639170000008` | isabella.dizon@surgo-demo.test |
+| Jomar Lim | *(archived)* | `41f801ff-8cc1-e8dc-e475-7d174f5ad610` | passenger, earner | rides | active | `+639170000009` | jomar.lim@surgo-demo.test |
+| Jr Derigay | `ACC001` | `19aa7137-bdef-93ed-1610-0139c328cf0e` | passenger, earner, rider, vehicle_owner | rides, errands, deliveries | active | `+639170000010` | jr.derigay@surgo-demo.test |
+| Junel Ramos | *(archived)* | `3a47be71-1288-3dd1-428b-43cd444316d6` | passenger, earner | rides | **suspended — banned, login refused** | `+639170000011` | junel.ramos@surgo-demo.test |
+| Kd Sotto | *(archived)* | `55b85eed-6ef1-a9b9-cf5d-8fec8cbfb508` | passenger, earner | rides | active | `+639170000012` | kd.sotto@surgo-demo.test |
+| Marco Villanueva | `ACC011` | `c8c331f0-856a-8315-92b8-25e6a1340d1b` | passenger | — | active | `+639170000013` | marco.villanueva@surgo-demo.test |
+| Marisol Cruz | *(archived)* | `d323a372-5f50-eeb3-8704-934baaca7d82` | passenger | — | active | `+639170000014` | marisol.cruz@surgo-demo.test |
+| Marlon Uy | *(archived)* | `2bd7c3b2-e16c-3484-79fd-a1dc6483ffa2` | passenger, earner | rides | active | `+639170000015` | marlon.uy@surgo-demo.test |
+| Nena Villareal | `ACC003` | `6e8dbe00-d9da-bfe0-71bc-0922bcaf5a79` | passenger | — | active | `+639170000016` | nena.villareal@surgo-demo.test |
+| Rhea Puno | *(archived)* | `d587f6ac-8df2-c405-fa63-451c7b9cde00` | passenger | — | active | `+639170000017` | rhea.puno@surgo-demo.test |
+| Rico D. | *(archived)* | `47ca4ef2-7325-73b2-2c37-d802e3595b2e` | passenger, vehicle_owner | — | active | `+639170000018` | rico.d@surgo-demo.test |
+| Rosalinda Pajo | `ACC005` | `ead213ad-285a-a69b-6a89-2f587ad3fcf5` | passenger, vehicle_owner | — | active | `+639170000019` | rosalinda.pajo@surgo-demo.test |
+
+Active vehicle listings by owner (live count): Jr Derigay 4 active (Yamaha Mio
+2025, Toyota HiAce Van, Etramax Motorcycle, Isuzu Elf Truck), Rico D. 4 active
+(tricycle, two vans, motorcycle), Grace Ann Villaflor 2 active (Honda Click
+125i, Suzuki Ertiga), Danilo Cruz 2 active (Isuzu D-Max, Toyota Fortuner),
+Rosalinda Pajo 2 active (Yamaha Fazzio, Toyota Avanza), Alex Tan 1 active
+(Yamaha Mio i125). **Isabella Dizon has the `vehicle_owner` role but no
+vehicles**, so do not use her for the rental demo.
 
 No demo account holds the `admin` role. The operator's real account is not part
 of this table and is never touched. **Junel Ramos stays suspended and banned**:
@@ -329,12 +384,20 @@ provisioning tool writes the demo PINs to
 - [ ] Each of the four account numbers signs in with OTP `123456` and lands on
       its own dashboard.
 - [ ] The default device PIN `123456` unlocks a reopened offline session.
-- [ ] The migration and `demo-login` / `send-sms` functions are deployed (hosted path).
+- [ ] The migration and `demo-login` / `send-sms` functions are deployed (both
+      are ACTIVE on the hosted project as of 2026-12-03).
 - [ ] The provisioning plan was reviewed, then applied with the exact token.
+- [ ] 19 PIN rows exist; 18 demo accounts are active/unbanned and Junel Ramos is
+      still suspended.
 - [ ] `verify_demo_accounts.mjs` passes for all 19 accounts.
-- [ ] A demo phone signs in with **Use demo phone + PIN** and opens the
-      dashboard without asking for a second PIN.
-- [ ] A suspended demo account is refused even with the correct PIN.
+- [ ] The private PIN file for tomorrow is open and matches the 19 phone numbers
+      in the mapping table.
+- [ ] Nena (`...0016`, passenger), Bebot (`...0002`, rider), Carlo
+      (`...0003`, Pasuyo/errands), Grace (`...0007`, vehicle owner), and Jr
+      (`...0010`, all roles) each sign in with **Continue with Demo** and open
+      the expected dashboard without asking for a second PIN.
+- [ ] A suspended demo account (Junel Ramos, `...0011`) is refused even with the
+      correct PIN.
 - [ ] Requesting an SMS OTP for a demo number fails without sending an SMS,
       while a real demo phone still receives its OTP.
 - [ ] The Flutter account can unlock Rider and Vehicle Owner in-session.
