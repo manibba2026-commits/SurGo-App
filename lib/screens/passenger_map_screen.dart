@@ -411,7 +411,11 @@ class _PassengerMapScreenState extends State<PassengerMapScreen> {
             onAction: () => Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => RentalDetailScreen(vehicle: listing),
+                builder: (_) => RentalDetailScreen(
+                  vehicle: listing,
+                  vendorPoint: location.point,
+                  vendorAddress: record.serviceAreaName,
+                ),
               ),
             ),
           );

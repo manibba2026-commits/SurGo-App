@@ -22,9 +22,7 @@ class MapBootstrap {
 
   static bool get hasKey => _key.isNotEmpty;
 
-  static String get styleUrl =>
-      'https://api.maptiler.com/maps/$styleId/style.json'
-      '?key=${Uri.encodeQueryComponent(_key)}';
+  static String get styleUrl => 'https://demotiles.maplibre.org/style.json';
 
   String? _styleJson;
   bool _started = false;

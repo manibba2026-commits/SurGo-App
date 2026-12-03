@@ -6,6 +6,7 @@ import '../repositories/backend_rows.dart';
 import '../repositories/repository_failure.dart';
 import '../services/geoapify_service.dart';
 import '../services/location_service.dart';
+import '../services/osm_geocoding.dart';
 import '../state/app_state.dart';
 import '../state/domain_cache.dart';
 import '../theme/app_colors.dart';
@@ -110,6 +111,9 @@ Future<RideLocationChoice?> showRideLocationPicker(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    // The sheet contains a pannable map. Dragging on the map must pan the map,
+    // not pull the sheet down and dismiss the picker by accident.
+    enableDrag: false,
     backgroundColor: AppColors.panel,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
@@ -174,6 +178,7 @@ class _RidePlaceSearch extends StatefulWidget {
 
 class _RidePlaceSearchState extends State<_RidePlaceSearch> {
   final _service = GeoapifyService();
+  final _osm = OsmGeocodingService();
   final _searchCtrl = TextEditingController();
   Timer? _debounce;
   int _generation = 0;
@@ -194,6 +199,11 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
     if (_pin != null) {
       _pinLabel = _labelForPoint(_pin!, null);
       _pinBarangay = _barangayFromText(_pinLabel);
+      // The initial pin is already chosen, but it still deserves a readable
+      // address instead of the coordinate placeholder.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_reverse(_pin!));
+      });
     }
     if (widget.hosted) unawaited(_loadBarangays());
   }
@@ -254,47 +264,44 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
       _pin = point;
       _pinBarangay = null;
       _pinLabel = _labelForPoint(point, null);
-      _resolvingPin = widget.hosted;
+      _resolvingPin = true;
     });
-    if (!widget.hosted) {
-      // Non-hosted builds have no reverse geocoder: confirm immediately with
-      // the coordinate label instead of waiting on a network round trip.
-      if (autoClose && mounted) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          Navigator.pop(context, _choice(_pinLabel, _pin, _pinBarangay));
-        });
+
+    GeoPlace? place;
+    // Hosted builds try the authenticated Geoapify function first. Every
+    // build then falls back to public OpenStreetMap, so the demo picker also
+    // describes the spot with a real address instead of only coordinates.
+    if (widget.hosted) {
+      try {
+        place = await _service.reverseGeocode(point);
+      } catch (_) {
+        place = null;
       }
-      return;
     }
-    try {
-      final place = await _service.reverseGeocode(point);
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        // Use the full reverse-geocoded address, not a coordinate fallback
-        // or a shortened label, so the saved location carries the real address.
-        _pinLabel = place == null
-            ? 'Pinned location · ${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)}'
-            : place.label;
-        _pinBarangay =
-            _barangayFromText(place?.label ?? '') ?? _pinBarangay;
-        _resolvingPin = false;
+    if (!mounted || generation != _generation) return;
+    if (place == null) {
+      try {
+        place = await _osm.reverseGeocode(point);
+      } catch (_) {
+        place = null;
+      }
+    }
+    if (!mounted || generation != _generation) return;
+
+    setState(() {
+      // Keep the full address, not a shortened label: the saved location
+      // should carry the street and barangay the user will recognise.
+      _pinLabel = place?.label ?? _coordinateLabel(point);
+      if (place != null) {
+        _pinBarangay = _barangayFromText(place.label) ?? _pinBarangay;
+      }
+      _resolvingPin = false;
+    });
+    if (autoClose) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.pop(context, _choice(_pinLabel, _pin, _pinBarangay));
       });
-      if (autoClose && mounted) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          Navigator.pop(context, _choice(_pinLabel, _pin, _pinBarangay));
-        });
-      }
-    } on RepositoryFailure {
-      if (!mounted || generation != _generation) return;
-      setState(() => _resolvingPin = false);
-      if (autoClose && mounted) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          Navigator.pop(context, _choice(_pinLabel, _pin, _pinBarangay));
-        });
-      }
     }
   }
 

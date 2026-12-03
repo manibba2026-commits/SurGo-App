@@ -377,6 +377,13 @@ class _MatchingScreenState extends State<MatchingScreen> {
             currentProposal?.requestId == request.id
         ? currentProposal
         : null;
+    // The proposal disappears as soon as the offer is sent, but the rider must
+    // stay on the map: keep resolving them from the local snapshot (or the
+    // seeded fleet) for the whole request, not only while searching.
+    final rider = proposal?.rider ?? _riderFor(request.riderId);
+    final riderLink = pickup != null && rider != null
+        ? <MapPoint>[pickup, rider.position]
+        : const <MapPoint>[];
     return SbFlowScaffold(
       title: title,
       stateKey: stateKey,
@@ -390,9 +397,8 @@ class _MatchingScreenState extends State<MatchingScreen> {
         pulseCenter: _searching ? pickup : null,
         cameraPadding: const EdgeInsets.fromLTRB(24, 80, 24, 20),
         routeIsEstimate: state.rideRouting.route == null,
-        routeColor: proposal == null
-            ? SurgoMap.defaultRouteColor
-            : AppColors.success,
+        // The passenger's pickup -> destination route always stays blue.
+        routeColor: SurgoMap.defaultRouteColor,
         route:
             state.rideRouting.route?.points ??
             [
@@ -401,6 +407,10 @@ class _MatchingScreenState extends State<MatchingScreen> {
                 destination,
               ],
             ],
+        // The rider's connection to the pickup is a second, green line, drawn
+        // on top of the blue trip route rather than replacing it.
+        secondaryRoute: riderLink,
+        secondaryRouteColor: AppColors.success,
         markers: [
           if (pickup != null)
             SurgoMapMarker(
@@ -419,13 +429,13 @@ class _MatchingScreenState extends State<MatchingScreen> {
               subtitle: request.dropoff,
               color: const Color(0xFFFFB84D),
             ),
-          if (proposal != null)
+          if (rider != null)
             SurgoMapMarker(
-              id: proposal.rider.id,
-              position: proposal.rider.position,
-              icon: surgoMarkerIcon(proposal.rider.vehicleType),
-              title: proposal.riderName,
-              subtitle: proposal.rider.isSimulated
+              id: rider.id,
+              position: rider.position,
+              icon: surgoMarkerIcon(rider.vehicleType),
+              title: proposal?.riderName ?? rider.name,
+              subtitle: rider.isSimulated
                   ? 'Simulated position'
                   : 'Last shared rider position',
             ),
@@ -680,6 +690,10 @@ class _MatchingScreenState extends State<MatchingScreen> {
             route: state.rideRouting.route?.points ?? const [],
             startLabel: 'Pickup',
             endLabel: 'Destination',
+            // Green line from the pickup to this rider, alongside the blue
+            // pickup -> destination route.
+            helperPoint: proposal.rider.position,
+            helperLabel: proposal.riderName,
           ),
         ],
         const SizedBox(height: 14),

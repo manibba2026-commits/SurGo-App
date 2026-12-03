@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:maplibre/maplibre.dart' as ml;
 import '../data/db_models.dart';
@@ -190,8 +191,7 @@ class SurgoMap extends StatefulWidget {
   State<SurgoMap> createState() => _SurgoMapState();
 }
 
-class _SurgoMapState extends State<SurgoMap>
-    with TickerProviderStateMixin {
+class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
   // MapLibre owns the controller's native lifetime.
   ml.MapController? _mapController;
   Timer? _loadTimeout;
@@ -200,6 +200,8 @@ class _SurgoMapState extends State<SurgoMap>
   bool _waitingForIdle = true;
   bool _loadTimedOut = false;
   bool _styleLoaded = false;
+  bool _cameraIdle = false;
+  bool _routeSourcesReady = false;
   late final AnimationController _routeAnimation;
 
   /// Interpolates a marker between its old and new coordinates so live rider
@@ -208,6 +210,12 @@ class _SurgoMapState extends State<SurgoMap>
   final Map<String, MapPoint> _markerFrom = {};
   late List<MapPoint> _route;
   late Set<String> _markerIds;
+  final List<ml.Feature<ml.LineString>> _routeFeatures = [];
+  List<ml.Feature<ml.LineString>> _secondaryFeatures = [];
+  late ml.PolylineLayer _routeCasingLayer;
+  late ml.PolylineLayer _routeLineLayer;
+  ml.PolylineLayer? _secondaryCasingLayer;
+  ml.PolylineLayer? _secondaryLineLayer;
   MapPoint? _userPosition;
   MapPoint? _previewCenter;
   double? _previewZoom;
@@ -227,14 +235,23 @@ class _SurgoMapState extends State<SurgoMap>
       vsync: this,
       duration: const Duration(milliseconds: 1100),
     );
-    _markerAnimation = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    )..addStatusListener((status) {
-        if (status == AnimationStatus.completed) _markerFrom.clear();
-      });
-    if (_hasMapTilerKey) {
-      _startLoadTimeout();
+    _markerAnimation =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 600),
+        )..addStatusListener((status) {
+          if (status == AnimationStatus.completed) _markerFrom.clear();
+        });
+    _rebuildRouteLayers();
+    _rebuildSecondaryRouteLayers();
+    _routeAnimation.addListener(_syncRouteFeatures);
+    _routeAnimation.addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _debugNativeRoute());
+      }
+    });
+    if (_hasMapTilerKey) _startLoadTimeout();
+    if (_hasMapTilerKey && kIsWeb) {
       // The engine's ready signals are unreliable on web (some maps paint
       // without ever reporting style-loaded or idle). Never leave a false
       // failure over a working map: let the overlay clear on its own.
@@ -248,20 +265,22 @@ class _SurgoMapState extends State<SurgoMap>
     final generation = _mapGeneration;
     _loadTimeout = Timer(const Duration(seconds: 15), () {
       if (!mounted || generation != _mapGeneration || !_waitingForIdle) return;
-      // A drawn style means the map is usable even if the engine never
-      // reports "idle"; the engine gives no load errors to distinguish them.
-      if (_styleLoaded) {
-        _markReady();
-        return;
-      }
       setState(() => _loadTimedOut = true);
     });
   }
 
   void _markReady() {
     if (!mounted || !_waitingForIdle) return;
+    debugPrint(
+      'SURGO_MAP_EVENT markReady style=$_styleLoaded camera=$_cameraIdle',
+    );
     _loadTimeout?.cancel();
     _readyTimer?.cancel();
+    if (_styleLoaded) {
+      _routeSourcesReady = true;
+      _syncRouteFeatures();
+      _syncSecondaryFeatures();
+    }
     setState(() {
       _waitingForIdle = false;
       _loadTimedOut = false;
@@ -276,10 +295,14 @@ class _SurgoMapState extends State<SurgoMap>
       _waitingForIdle = true;
       _loadTimedOut = false;
       _styleLoaded = false;
+      _cameraIdle = false;
+      _routeSourcesReady = false;
     });
     _startLoadTimeout();
     _readyTimer?.cancel();
-    _readyTimer = Timer(const Duration(milliseconds: 2500), _markReady);
+    if (kIsWeb) {
+      _readyTimer = Timer(const Duration(milliseconds: 2500), _markReady);
+    }
   }
 
   @override
@@ -321,13 +344,31 @@ class _SurgoMapState extends State<SurgoMap>
         _markerAnimation.forward(from: 0);
       }
     }
+    final routeStyleChanged =
+        oldWidget.routeColor != widget.routeColor ||
+        oldWidget.routeIsEstimate != widget.routeIsEstimate;
     if (routeChanged) {
       _route = List.of(widget.route);
+      if (routeStyleChanged) {
+        _rebuildRouteLayers();
+        _rebuildSecondaryRouteLayers();
+      }
       _animateRoute();
-    } else if (oldWidget.routeColor != widget.routeColor) {
+    } else if (routeStyleChanged) {
       // A request that turns green when a provider is found should draw the
       // found route again, not just recolor a line that already finished.
+      _rebuildRouteLayers();
+      _rebuildSecondaryRouteLayers();
       _animateRoute();
+    }
+    final secondaryVisibilityChanged =
+        (oldWidget.secondaryRoute.length >= 2) !=
+        (widget.secondaryRoute.length >= 2);
+    if (secondaryVisibilityChanged ||
+        oldWidget.secondaryRouteColor != widget.secondaryRouteColor) {
+      _rebuildSecondaryRouteLayers();
+    } else if (!_samePoints(oldWidget.secondaryRoute, widget.secondaryRoute)) {
+      _syncSecondaryFeatures();
     }
     if (!widget.showUserLocation) {
       _userPosition = null;
@@ -355,6 +396,127 @@ class _SurgoMapState extends State<SurgoMap>
     } else {
       _routeAnimation.forward(from: 0);
     }
+  }
+
+  void _rebuildRouteLayers() {
+    final dashes = widget.routeIsEstimate ? const [2, 2] : null;
+    _routeCasingLayer = ml.PolylineLayer(
+      polylines: _routeFeatures,
+      color: widget.routeColor.withValues(alpha: 0.18),
+      width: 10,
+      dashArray: dashes,
+    );
+    _routeLineLayer = ml.PolylineLayer(
+      polylines: _routeFeatures,
+      color: widget.routeColor,
+      width: 4,
+      dashArray: dashes,
+    );
+    _syncRouteFeatures(updateNative: false);
+  }
+
+  void _rebuildSecondaryRouteLayers() {
+    _secondaryFeatures = [];
+    _secondaryCasingLayer = null;
+    _secondaryLineLayer = null;
+    if (widget.secondaryRoute.length < 2) {
+      _secondaryFeatures.clear();
+      return;
+    }
+    final color = widget.secondaryRouteColor ?? AppColors.success;
+    _secondaryCasingLayer = ml.PolylineLayer(
+      polylines: _secondaryFeatures,
+      color: color.withValues(alpha: 0.18),
+      width: 10,
+    );
+    _secondaryLineLayer = ml.PolylineLayer(
+      polylines: _secondaryFeatures,
+      color: color,
+      width: 4,
+    );
+    _syncSecondaryFeatures(updateNative: false);
+  }
+
+  void _syncRouteFeatures({bool updateNative = true}) {
+    _replaceRouteFeatures(
+      _routeFeatures,
+      _partialRoute(_route, _routeAnimation.value),
+    );
+    if (updateNative) _updateRouteSources();
+  }
+
+  void _syncSecondaryFeatures({bool updateNative = true}) {
+    _replaceRouteFeatures(_secondaryFeatures, widget.secondaryRoute);
+    if (updateNative) _updateSecondaryRouteSources();
+  }
+
+  void _replaceRouteFeatures(
+    List<ml.Feature<ml.LineString>> features,
+    List<MapPoint> points,
+  ) {
+    features.clear();
+    if (points.length < 2) return;
+    features.add(
+      ml.Feature<ml.LineString>(
+        id: 'surgo-route',
+        geometry: ml.LineString.from(points.map(_geographic)),
+      ),
+    );
+  }
+
+  void _updateRouteSources() {
+    if (!_routeSourcesReady) return;
+    final style = _mapController?.style;
+    if (style == null) return;
+    final data = ml.FeatureCollection(_routeFeatures).toText();
+    debugPrint(
+      'SURGO_ROUTE_UPDATE features=${_routeFeatures.length} data=$data',
+    );
+    unawaited(
+      style.updateGeoJsonSource(
+        id: _routeCasingLayer.getSourceId(0),
+        data: data,
+      ),
+    );
+    unawaited(
+      style.updateGeoJsonSource(id: _routeLineLayer.getSourceId(1), data: data),
+    );
+  }
+
+  void _debugNativeRoute() {
+    final controller = _mapController;
+    if (!_routeSourcesReady || controller == null || _mapSize.isEmpty) return;
+    try {
+      final features = controller.featuresInRect(
+        Offset.zero & _mapSize,
+        layerIds: ['maplibre-layer-0', 'maplibre-layer-1'],
+      );
+      debugPrint(
+        'SURGO_ROUTE_QUERY count=${features.length} '
+        'layers=${features.map((feature) => feature.id).toList()}',
+      );
+    } catch (error) {
+      debugPrint('SURGO_ROUTE_QUERY error=$error');
+    }
+  }
+
+  void _updateSecondaryRouteSources() {
+    if (!_routeSourcesReady || _secondaryLineLayer == null) return;
+    final style = _mapController?.style;
+    if (style == null) return;
+    final data = ml.FeatureCollection(_secondaryFeatures).toText();
+    unawaited(
+      style.updateGeoJsonSource(
+        id: _secondaryCasingLayer!.getSourceId(2),
+        data: data,
+      ),
+    );
+    unawaited(
+      style.updateGeoJsonSource(
+        id: _secondaryLineLayer!.getSourceId(3),
+        data: data,
+      ),
+    );
   }
 
   /// Where a pin is drawn right now: its live target, or a point along the
@@ -481,17 +643,8 @@ class _SurgoMapState extends State<SurgoMap>
     ),
   );
 
-  Widget _renderer(_MapFrame frame, List<MapPoint> drawnRoute) {
+  Widget _renderer(_MapFrame frame) {
     final generation = _mapGeneration;
-    final features = drawnRoute.length < 2
-        ? <ml.Feature<ml.LineString>>[]
-        : [
-            ml.Feature<ml.LineString>(
-              id: 'surgo-route',
-              geometry: ml.LineString.from(drawnRoute.map(_geographic)),
-            ),
-          ];
-    final dashes = widget.routeIsEstimate ? const [2, 2] : null;
     return IgnorePointer(
       ignoring: !widget.interactive,
       child: ml.MapLibreMap(
@@ -511,26 +664,47 @@ class _SurgoMapState extends State<SurgoMap>
         ),
         onMapCreated: (controller) {
           if (!mounted || generation != _mapGeneration) return;
+          debugPrint('SURGO_MAP_EVENT created generation=$generation');
           _mapController = controller;
           _fitCamera();
-          // The engine reports style-loaded/idle unreliably for small inline
-          // maps even though tiles paint. A created map is usable; give the
-          // first frames a moment, then drop the loading overlay.
-          _styleLoaded = true;
-          _readyTimer?.cancel();
-          _readyTimer = Timer(const Duration(milliseconds: 1200), _markReady);
         },
         onStyleLoaded: (_) {
           if (!mounted || generation != _mapGeneration) return;
-          // The basemap is styled and painting; tiles finish on their own.
+          debugPrint('SURGO_MAP_EVENT styleLoaded generation=$generation');
           _styleLoaded = true;
+          _routeSourcesReady = false;
+          _startLoadTimeout();
           _readyTimer?.cancel();
-          _readyTimer = Timer(const Duration(milliseconds: 1200), _markReady);
+          if (kIsWeb) {
+            _readyTimer = Timer(const Duration(milliseconds: 2500), _markReady);
+          }
+          setState(() {
+            _waitingForIdle = true;
+            _loadTimedOut = false;
+          });
           _animateRoute();
+          // MapLibre creates its LayerManager after this callback. Wait one
+          // frame before updating the sources it installs.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || generation != _mapGeneration || !_styleLoaded) {
+              return;
+            }
+            _routeSourcesReady = true;
+            _syncRouteFeatures();
+            _syncSecondaryFeatures();
+            if (_cameraIdle) _markReady();
+          });
         },
         onEvent: (event) {
           if (!mounted || generation != _mapGeneration) return;
-          if (event is ml.MapEventIdle) _markReady();
+          if (event is ml.MapEventCameraIdle) {
+            debugPrint('SURGO_MAP_EVENT cameraIdle style=$_styleLoaded');
+            _cameraIdle = true;
+            if (_styleLoaded) _markReady();
+          } else if (event is ml.MapEventIdle) {
+            debugPrint('SURGO_MAP_EVENT idle style=$_styleLoaded');
+            _markReady();
+          }
           if (event is ml.MapEventClick && widget.onMapTap != null) {
             _handleMapPress(event, widget.onMapTap!);
           }
@@ -539,45 +713,10 @@ class _SurgoMapState extends State<SurgoMap>
           }
         },
         layers: [
-          ml.PolylineLayer(
-            polylines: features,
-            color: widget.routeColor.withValues(alpha: 0.18),
-            width: 10,
-            dashArray: dashes,
-          ),
-          ml.PolylineLayer(
-            polylines: features,
-            color: widget.routeColor,
-            width: 4,
-            dashArray: dashes,
-          ),
-          if (widget.secondaryRoute.length >= 2)
-            ml.PolylineLayer(
-              polylines: [
-                ml.Feature<ml.LineString>(
-                  id: 'surgo-secondary-route',
-                  geometry: ml.LineString.from(
-                    widget.secondaryRoute.map(_geographic),
-                  ),
-                ),
-              ],
-              color: (widget.secondaryRouteColor ?? AppColors.success)
-                  .withValues(alpha: 0.18),
-              width: 10,
-            ),
-          if (widget.secondaryRoute.length >= 2)
-            ml.PolylineLayer(
-              polylines: [
-                ml.Feature<ml.LineString>(
-                  id: 'surgo-secondary-route',
-                  geometry: ml.LineString.from(
-                    widget.secondaryRoute.map(_geographic),
-                  ),
-                ),
-              ],
-              color: widget.secondaryRouteColor ?? AppColors.success,
-              width: 4,
-            ),
+          _routeCasingLayer,
+          _routeLineLayer,
+          if (_secondaryCasingLayer != null) _secondaryCasingLayer!,
+          if (_secondaryLineLayer != null) _secondaryLineLayer!,
         ],
         children: [
           ml.WidgetLayer(
@@ -594,9 +733,7 @@ class _SurgoMapState extends State<SurgoMap>
                 ),
               for (final marker in widget.markers)
                 ml.Marker(
-                  point: _geographic(
-                    _displayPoint(marker.id, marker.position),
-                  ),
+                  point: _geographic(_displayPoint(marker.id, marker.position)),
                   size: const Size(42, 48),
                   alignment: Alignment.bottomCenter,
                   child: _markerWidget(marker),
@@ -652,8 +789,8 @@ class _SurgoMapState extends State<SurgoMap>
               route: drawnRoute,
               routeIsEstimate: widget.routeIsEstimate,
               routeColor: widget.routeColor,
-               secondaryRoute: widget.secondaryRoute,
-               secondaryRouteColor: widget.secondaryRouteColor,
+              secondaryRoute: widget.secondaryRoute,
+              secondaryRouteColor: widget.secondaryRouteColor,
             ),
           ),
           for (final marker in widget.markers)
@@ -707,18 +844,19 @@ class _SurgoMapState extends State<SurgoMap>
               _scheduleCameraFit();
             }
             return AnimatedBuilder(
-              animation: Listenable.merge([
-                _routeAnimation,
-                _markerAnimation,
-              ]),
+              animation: _hasMapTilerKey
+                  ? _markerAnimation
+                  : Listenable.merge([_routeAnimation, _markerAnimation]),
               builder: (context, _) {
                 final frame = _frame;
-                final drawnRoute = _partialRoute(_route, _routeAnimation.value);
+                final drawnRoute = _hasMapTilerKey
+                    ? _route
+                    : _partialRoute(_route, _routeAnimation.value);
                 return Stack(
                   fit: StackFit.expand,
                   children: [
                     if (_hasMapTilerKey)
-                      _renderer(frame, drawnRoute)
+                      _renderer(frame)
                     else
                       _offlinePreview(frame, drawnRoute),
                     if (!_hasMapTilerKey ||
@@ -843,9 +981,7 @@ class _SurgoMapState extends State<SurgoMap>
         // that cannot be checked still counts as a basemap press.
       }
     }
-    callback(
-      MapPoint(event.point.lat, event.point.lon),
-    );
+    callback(MapPoint(event.point.lat, event.point.lon));
   }
 
   void _showMarkerSheet(BuildContext context, SurgoMapMarker m) {
@@ -1340,7 +1476,12 @@ class _PreviewPainter extends CustomPainter {
     this.secondaryRouteColor,
   });
 
-  void _drawRouteLine(Canvas canvas, List<MapPoint> route, Color color, {bool estimate = false}) {
+  void _drawRouteLine(
+    Canvas canvas,
+    List<MapPoint> route,
+    Color color, {
+    bool estimate = false,
+  }) {
     if (route.length < 2) return;
     final first = frame.project(route.first);
     final path = Path()..moveTo(first.dx, first.dy);
@@ -1364,9 +1505,7 @@ class _PreviewPainter extends CustomPainter {
       canvas.drawPath(
         drawnPath,
         Paint()
-          ..color = width == 10
-              ? color.withValues(alpha: 0.18)
-              : color
+          ..color = width == 10 ? color.withValues(alpha: 0.18) : color
           ..style = PaintingStyle.stroke
           ..strokeWidth = width
           ..strokeCap = StrokeCap.round,

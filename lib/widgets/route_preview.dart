@@ -4,12 +4,12 @@ import '../data/db_models.dart';
 import '../theme/app_colors.dart';
 import 'surgo_map.dart';
 
-/// A compact, non-interactive map that shows the route for an active booking.
+/// A compact, non-interactive map that shows the route for a booking.
 ///
 /// The full-screen maps use the same [SurgoMap] surface. This wrapper exists so
-/// every active card — ride, rental, or Pasuyo — renders the found state the
-/// same way: a green line between the two real coordinates, with the same
-/// estimate/real-route distinction as the main map.
+/// every card — ride, rental, or Pasuyo — renders the same way: the passenger's
+/// pickup → destination route stays blue, while a green line (when
+/// [helperPoint] is supplied) connects the pickup to the rider or helper.
 class SbRoutePreview extends StatelessWidget {
   const SbRoutePreview({
     super.key,
@@ -19,7 +19,10 @@ class SbRoutePreview extends StatelessWidget {
     this.height = 136,
     this.startLabel = 'Pickup',
     this.endLabel = 'Drop-off',
-    this.active = true,
+    this.active = false,
+    this.helperPoint,
+    this.helperLabel = 'Rider',
+    this.helperSubtitle = 'Last shared position',
   });
 
   final MapPoint start;
@@ -32,13 +35,20 @@ class SbRoutePreview extends StatelessWidget {
   final String startLabel;
   final String endLabel;
 
-  /// Active bookings are green. Kept configurable so a screen can preview a
-  /// request before a provider has actually been found.
+  /// Reserved for screens that genuinely want the whole preview tinted green.
+  /// The default blue is the passenger's trip route; provider links are drawn
+  /// separately through [helperPoint].
   final bool active;
+
+  /// Optional rider/helper position. When present, a green line is drawn from
+  /// [start] to this point without replacing the blue trip route.
+  final MapPoint? helperPoint;
+  final String helperLabel;
+  final String helperSubtitle;
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? AppColors.success : AppColors.primary;
+    final color = active ? AppColors.success : SurgoMap.defaultRouteColor;
     final points = route.length >= 2 ? route : [start, end];
     return ClipRRect(
       borderRadius: BorderRadius.circular(14),
@@ -52,6 +62,10 @@ class SbRoutePreview extends StatelessWidget {
         route: points,
         routeIsEstimate: route.length < 2,
         routeColor: color,
+        secondaryRoute: helperPoint == null
+            ? const []
+            : [start, helperPoint!],
+        secondaryRouteColor: AppColors.success,
         markers: [
           SurgoMapMarker(
             id: 'route-start',
@@ -69,6 +83,15 @@ class SbRoutePreview extends StatelessWidget {
             subtitle: 'Destination',
             color: color,
           ),
+          if (helperPoint != null)
+            SurgoMapMarker(
+              id: 'route-helper',
+              position: helperPoint!,
+              icon: Icons.two_wheeler,
+              title: helperLabel,
+              subtitle: helperSubtitle,
+              color: AppColors.success,
+            ),
         ],
       ),
     );

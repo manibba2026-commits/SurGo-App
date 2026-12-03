@@ -30,6 +30,29 @@
   <link rel="icon" type="image/png" href="favicon.png"/>
 
   <title>SurGo</title>
+  <!--
+    Stop mobile browsers from turning an upward drag at the top of a form into
+    a pull-to-refresh page reload. That reload used to look like the app
+    "restarting" while a passenger was choosing a ride or posting a Pasuyo.
+  -->
+  <style>
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      overscroll-behavior: none;
+      overscroll-behavior-y: none;
+    }
+
+    body {
+      position: fixed;
+      inset: 0;
+      -webkit-overflow-scrolling: touch;
+      touch-action: manipulation;
+    }
+  </style>
   <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="vendor/maplibre-gl-5.6.1/maplibre-gl.css">
   <script src="vendor/maplibre-gl-5.6.1/maplibre-gl.js"></script>

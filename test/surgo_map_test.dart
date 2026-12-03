@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre/maplibre.dart' as ml;
 import 'package:maplibre_platform_interface/maplibre_platform_interface.dart'
-    show MapLibrePlatform;
+    show LayerManager, MapLibrePlatform;
 import 'package:surgo/data/db_models.dart';
 import 'package:surgo/theme/app_colors.dart';
 import 'package:surgo/widgets/surgo_map.dart';
@@ -33,6 +33,9 @@ class _FakeMapState extends ml.MapLibreMapState {
   final moves = <(ml.Geographic?, double?, EdgeInsets)>[];
 
   @override
+  ml.StyleController? style;
+
+  @override
   Widget buildPlatformWidget(BuildContext context) => const SizedBox.expand();
 
   @override
@@ -51,6 +54,36 @@ class _FakeMapState extends ml.MapLibreMapState {
 }
 
 class _FakeStyle extends ml.StyleController {
+  final updates = <(String, String)>[];
+  final addedLayers = <String>[];
+  final removedLayers = <String>[];
+
+  @override
+  Future<void> updateGeoJsonSource({
+    required String id,
+    required String data,
+  }) async {
+    updates.add((id, data));
+  }
+
+  @override
+  Future<void> addSource(ml.Source source) async {}
+
+  @override
+  Future<void> addLayer(
+    ml.StyleLayer layer, {
+    String? belowLayerId,
+    String? aboveLayerId,
+    int? atIndex,
+  }) async {
+    addedLayers.add(layer.id);
+  }
+
+  @override
+  Future<void> removeLayer(String id) async {
+    removedLayers.add(id);
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -599,35 +632,68 @@ void main() {
 
     const emptyMap = SurgoMap(markers: [], showUserLocation: false);
 
-    testWidgets(
-      'creation, style and camera idle do not complete tile loading',
-      (tester) async {
-        await tester.pumpWidget(_host(emptyMap));
-        final map = renderer(tester);
-        expect(find.text('Loading map…'), findsOneWidget);
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
-        map.onMapCreated!(platform.states.single);
-        map.onStyleLoaded!(_FakeStyle());
-        map.onEvent!(const ml.MapEventCameraIdle());
-        await tester.pump(const Duration(milliseconds: 14999));
-        expect(find.text('Loading map…'), findsOneWidget);
-        expect(find.text('Retry'), findsNothing);
-        await tester.pump(const Duration(milliseconds: 1));
-        expect(find.text('Map did not finish loading.'), findsOneWidget);
-        expect(find.text('Retry'), findsOneWidget);
-        expect(find.byType(CircularProgressIndicator), findsNothing);
-        expect(find.textContaining('error'), findsNothing);
-        expect(find.textContaining('https://'), findsNothing);
-        expect(find.textContaining('key='), findsNothing);
-        expect(find.byKey(_previewKey), findsNothing);
-        expect(
-          find.text('© MapTiler · © OpenStreetMap contributors'),
-          findsOneWidget,
-        );
-        await tester.pumpWidget(const SizedBox.shrink());
-        expect(tester.takeException(), isNull);
-      },
-    );
+    testWidgets('camera idle before style cannot hide a failed map load', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_host(emptyMap));
+      final map = renderer(tester);
+      expect(find.text('Loading map…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      map.onMapCreated!(platform.states.single);
+      map.onEvent!(const ml.MapEventCameraIdle());
+      await tester.pump(const Duration(milliseconds: 14999));
+      expect(find.text('Loading map…'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      map.onStyleLoaded!(_FakeStyle());
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Loading map…'), findsNothing);
+      expect(find.text('Map did not finish loading.'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.textContaining('error'), findsNothing);
+      expect(find.textContaining('https://'), findsNothing);
+      expect(find.textContaining('key='), findsNothing);
+      expect(find.byKey(_previewKey), findsNothing);
+      expect(
+        find.text('© MapTiler · © OpenStreetMap contributors'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 20));
+      expect(find.text('Map did not finish loading.'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Android camera idle after style completes loading', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_host(emptyMap));
+      final map = renderer(tester);
+      map.onMapCreated!(platform.states.single);
+      map.onStyleLoaded!(_FakeStyle());
+      await tester.pump();
+      expect(find.text('Loading map…'), findsOneWidget);
+      map.onEvent!(const ml.MapEventCameraIdle());
+      await tester.pump();
+      expect(find.text('Loading map…'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Android style may load before map-created', (tester) async {
+      await tester.pumpWidget(_host(emptyMap));
+      final map = renderer(tester);
+      map.onStyleLoaded!(_FakeStyle());
+      map.onMapCreated!(platform.states.single);
+      map.onEvent!(const ml.MapEventCameraIdle());
+      await tester.pump();
+      expect(find.text('Loading map…'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('loading retry stays inside the unoccluded map area', (
       tester,
@@ -799,6 +865,96 @@ void main() {
       },
     );
 
+    testWidgets(
+      'route animation updates data without replacing native layers',
+      (tester) async {
+        SurgoMap map() => const SurgoMap(
+          markers: [],
+          route: [_pickup, _destination],
+          showUserLocation: false,
+        );
+        await tester.pumpWidget(_host(map(), reduceMotion: false));
+        final firstMap = renderer(tester);
+        final state = platform.states.single;
+        final style = _FakeStyle();
+        state.style = style;
+        firstMap.onMapCreated!(state);
+        firstMap.onStyleLoaded!(style);
+        firstMap.onEvent!(const ml.MapEventIdle());
+        await tester.pump();
+
+        final casing = firstMap.layers[0];
+        final line = firstMap.layers[1];
+        final initialUpdates = style.updates.length;
+        final previousData = style.updates
+            .where((update) => update.$1 == 'maplibre-source-1')
+            .last
+            .$2;
+        await tester.pump(const Duration(milliseconds: 550));
+        expect(style.updates.length, greaterThan(initialUpdates));
+        expect(
+          style.updates
+              .where((update) => update.$1 == 'maplibre-source-1')
+              .last
+              .$2,
+          isNot(previousData),
+        );
+        expect(identical(renderer(tester).layers[0], casing), isTrue);
+        expect(identical(renderer(tester).layers[1], line), isTrue);
+        expect(style.addedLayers, isEmpty);
+        expect(style.removedLayers, isEmpty);
+        expect(platform.states, hasLength(1));
+        expect(renderer(tester).key, firstMap.key);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('secondary route updates reuse its native sources', (
+      tester,
+    ) async {
+      SurgoMap map(MapPoint destination) => SurgoMap(
+        markers: const [],
+        secondaryRoute: [_center, destination],
+        showUserLocation: false,
+      );
+      await tester.pumpWidget(_host(map(_destination)));
+      final firstMap = renderer(tester);
+      final state = platform.states.single;
+      final style = _FakeStyle();
+      state.style = style;
+      firstMap.onMapCreated!(state);
+      firstMap.onStyleLoaded!(style);
+      firstMap.onEvent!(const ml.MapEventIdle());
+      await tester.pump();
+      final layers = firstMap.layers.toList();
+      final initialUpdates = style.updates.length;
+      final previousData = style.updates
+          .where((update) => update.$1 == 'maplibre-source-3')
+          .last
+          .$2;
+
+      await tester.pumpWidget(_host(map(const MapPoint(9.14, 126.27))));
+      await tester.pump();
+      final updates = style.updates.skip(initialUpdates).toList();
+      expect(
+        updates.map((update) => update.$1),
+        containsAll(['maplibre-source-2', 'maplibre-source-3']),
+      );
+      expect(
+        updates.where((update) => update.$1 == 'maplibre-source-3').last.$2,
+        isNot(previousData),
+      );
+      for (var i = 0; i < layers.length; i++) {
+        expect(identical(renderer(tester).layers[i], layers[i]), isTrue);
+      }
+      expect(style.addedLayers, isEmpty);
+      expect(style.removedLayers, isEmpty);
+      expect(platform.states, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('native route layers honor the estimate flag', (tester) async {
       SurgoMap map(bool estimate) => SurgoMap(
         markers: const [],
@@ -817,6 +973,88 @@ void main() {
         expect(layer.dashArray, [2, 2]);
       }
       renderer(tester).onEvent!(const ml.MapEventIdle());
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('style reload restores route source updates', (tester) async {
+      SurgoMap map() => const SurgoMap(
+        markers: [],
+        route: [_pickup, _destination],
+        showUserLocation: false,
+      );
+      await tester.pumpWidget(_host(map()));
+      final state = platform.states.single;
+      final firstStyle = _FakeStyle();
+      state.style = firstStyle;
+      final firstMap = renderer(tester);
+      firstMap.onMapCreated!(state);
+      firstMap.onStyleLoaded!(firstStyle);
+      firstMap.onEvent!(const ml.MapEventCameraIdle());
+      await tester.pump();
+
+      final reloadedStyle = _FakeStyle();
+      state.style = reloadedStyle;
+      renderer(tester).onStyleLoaded!(reloadedStyle);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Loading map…'), findsNothing);
+      final previousUpdates = reloadedStyle.updates.length;
+      await tester.pumpWidget(
+        _host(
+          const SurgoMap(
+            markers: [],
+            route: [_pickup, MapPoint(9.14, 126.27)],
+            showUserLocation: false,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(reloadedStyle.updates.length, greaterThan(previousUpdates));
+      expect(
+        reloadedStyle.updates.map((update) => update.$1),
+        contains('maplibre-source-1'),
+      );
+      expect(platform.states, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('primary restyle re-adds secondary routes on top', (
+      tester,
+    ) async {
+      SurgoMap map(Color color) => SurgoMap(
+        markers: const [],
+        route: const [_pickup, _destination],
+        secondaryRoute: const [_center, _destination],
+        routeColor: color,
+        showUserLocation: false,
+      );
+      await tester.pumpWidget(_host(map(AppColors.primary)));
+      final firstMap = renderer(tester);
+      final style = _FakeStyle();
+      final manager = LayerManager(style, firstMap.layers);
+      style.addedLayers.clear();
+      style.removedLayers.clear();
+      final oldLayers = firstMap.layers.toList();
+
+      await tester.pumpWidget(_host(map(AppColors.success)));
+      manager.updateLayers(renderer(tester).layers);
+      expect(style.addedLayers, [
+        'maplibre-layer-0',
+        'maplibre-layer-1',
+        'maplibre-layer-2',
+        'maplibre-layer-3',
+      ]);
+      expect(style.removedLayers, [
+        'maplibre-layer-0',
+        'maplibre-layer-1',
+        'maplibre-layer-2',
+        'maplibre-layer-3',
+      ]);
+      for (var i = 0; i < oldLayers.length; i++) {
+        expect(identical(renderer(tester).layers[i], oldLayers[i]), isFalse);
+      }
       await tester.pumpWidget(const SizedBox.shrink());
       expect(tester.takeException(), isNull);
     });

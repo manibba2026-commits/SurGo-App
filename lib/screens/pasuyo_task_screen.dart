@@ -152,6 +152,8 @@ class PasuyoTaskScreen extends StatelessWidget {
                         end: task.dropoffPoint!,
                         startLabel: 'Pickup',
                         endLabel: 'Drop-off',
+                        helperPoint: helper?.position,
+                        helperLabel: helper?.name ?? 'Helper',
                       ),
                     ],
                     const SizedBox(height: 16),

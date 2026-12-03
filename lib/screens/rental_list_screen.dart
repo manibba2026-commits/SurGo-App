@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../data/db_models.dart';
 import '../data/db_service.dart';
 import '../data/models.dart';
 import '../repositories/backend_rows.dart';
@@ -100,7 +101,7 @@ class _RentalListScreenState extends State<RentalListScreen> {
             MapEntry('Pickup', location.label),
           ],
           actionLabel: 'View vehicle',
-          onAction: () => _openDetail(context, vehicle),
+          onAction: () => _openDetail(context, vehicle, record),
         ),
       );
     }
@@ -128,7 +129,7 @@ class _RentalListScreenState extends State<RentalListScreen> {
           return SbTintedCard(
             tone: SbTone.rent,
             padding: const EdgeInsets.all(12),
-            onTap: () => _openDetail(context, v),
+            onTap: () => _openDetail(context, v, record),
             child: Row(
               children: [
                 if (photoPath != null)
@@ -225,10 +226,34 @@ class _RentalListScreenState extends State<RentalListScreen> {
     );
   }
 
-  void _openDetail(BuildContext context, RentalVehicle vehicle) {
+  void _openDetail(
+    BuildContext context,
+    RentalVehicle vehicle, [
+    VehicleRecord? record,
+  ]) {
+    // Hosted listings carry only a service area, so the detail screen receives
+    // the same deterministic handover point the map pin uses. Seeded listings
+    // resolve their vendor location from the map seed by vehicle id.
+    MapPoint? vendorPoint;
+    String? vendorAddress;
+    if (record != null) {
+      final location = approximateVehicleLocation(
+        record.id,
+        center: DbService.instance.mapConfig.defaultCenter,
+        serviceAreaName: record.serviceAreaName,
+      );
+      vendorPoint = location.point;
+      vendorAddress = record.serviceAreaName;
+    }
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => RentalDetailScreen(vehicle: vehicle)),
+      MaterialPageRoute(
+        builder: (_) => RentalDetailScreen(
+          vehicle: vehicle,
+          vendorPoint: vendorPoint,
+          vendorAddress: vendorAddress,
+        ),
+      ),
     );
   }
 

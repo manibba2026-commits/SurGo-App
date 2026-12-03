@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../data/db_models.dart';
+import '../data/db_service.dart';
 import '../data/models.dart';
 import '../repositories/backend_rows.dart';
 import '../repositories/repository_failure.dart';
@@ -12,6 +14,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/surfaces.dart';
+import '../widgets/surgo_map.dart';
 import 'active_rental_screen.dart';
 
 /// Started 24-hour periods, matching the hosted RPC's elapsed-time pricing.
@@ -25,7 +28,21 @@ int? hostedRentalQuoteDays(DateTime start, DateTime end) {
 
 class RentalDetailScreen extends StatefulWidget {
   final RentalVehicle vehicle;
-  const RentalDetailScreen({super.key, required this.vehicle});
+
+  /// The vendor's handover point, when the caller already knows it. Seeded
+  /// listings resolve it from the map seed by vehicle id; hosted listings pass
+  /// their approximate service-area point.
+  final MapPoint? vendorPoint;
+
+  /// A readable description of the vendor's pickup area.
+  final String? vendorAddress;
+
+  const RentalDetailScreen({
+    super.key,
+    required this.vehicle,
+    this.vendorPoint,
+    this.vendorAddress,
+  });
 
   @override
   State<RentalDetailScreen> createState() => _RentalDetailScreenState();
@@ -191,6 +208,33 @@ class _RentalDetailScreenState extends State<RentalDetailScreen> {
   bool get _hosted =>
       AppState.instance.usesHostedIdentity &&
       AppState.instance.repositories.isSupabaseBacked;
+
+  /// The vendor's handover point. A rental is collected from the owner's
+  /// location, so this is also the booking's pickup point.
+  MapPoint? get _vendorPoint {
+    if (widget.vendorPoint != null) return widget.vendorPoint;
+    for (final vehicle in DbService.instance.mapRentalVehicles) {
+      if (vehicle.id == widget.vehicle.id) return vehicle.position;
+    }
+    return null;
+  }
+
+  /// The vendor's address in words, so the map pin is not the only clue.
+  String get _vendorAddress {
+    final provided = widget.vendorAddress?.trim();
+    if (provided != null && provided.isNotEmpty) return provided;
+    for (final vehicle in DbService.instance.mapRentalVehicles) {
+      if (vehicle.id != widget.vehicle.id) continue;
+      final parts = [
+        if (vehicle.purok.trim().isNotEmpty) vehicle.purok.trim(),
+        if (vehicle.barangay.trim().isNotEmpty) vehicle.barangay.trim(),
+        'Tandag City',
+      ];
+      return parts.join(', ');
+    }
+    final location = widget.vehicle.location.trim();
+    return location.isEmpty ? 'Tandag City' : '$location, Tandag City';
+  }
 
   @override
   void initState() {
@@ -515,6 +559,65 @@ class _RentalDetailScreenState extends State<RentalDetailScreen> {
                     const SizedBox(height: 16),
                     Row(
                       children: [
+                        Icon(
+                          Icons.storefront_outlined,
+                          size: 16,
+                          color: SbTone.rent.accent,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Pickup at the vendor',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (_vendorPoint != null) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(SbRadius.md),
+                        child: SurgoMap(
+                          height: 160,
+                          borderRadius: BorderRadius.circular(SbRadius.md),
+                          interactive: false,
+                          showUserLocation: false,
+                          fallbackCenter: _vendorPoint,
+                          initialZoom: 15,
+                          cameraPadding: const EdgeInsets.fromLTRB(
+                            26,
+                            34,
+                            26,
+                            34,
+                          ),
+                          markers: [
+                            SurgoMapMarker(
+                              id: 'rental-vendor',
+                              position: _vendorPoint!,
+                              icon: Icons.storefront_outlined,
+                              title: vehicle.name,
+                              subtitle: _vendorAddress,
+                              color: SbTone.rent.accent,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Text(
+                      _vendorAddress,
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 12.5,
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
                         Expanded(
                           child: _DateField(
                             label: 'Pick-up',
@@ -702,19 +805,16 @@ class _RentalDetailScreenState extends State<RentalDetailScreen> {
         state.identity?.userId == userId;
     try {
       final barangay = _barangays.firstWhere((b) => b.id == _barangayId);
-      final location = vehicle.location.isEmpty
-          ? barangay.name
-          : '${barangay.name}, ${vehicle.location}';
-      // The hosted barangay table has no centre coordinate, so the request
-      // stores only the named handover area. The active-rental map geocodes
-      // that label through Geoapify when it needs a point; it never invents a
-      // coordinate from a bundled barangay list.
+      // The vehicle is collected from the vendor, so the handover address
+      // comes from the listing itself rather than from the renter's barangay
+      // drop-down. Coordinates are not stored here: the active-rental map
+      // geocodes this named handover area instead of inventing a point.
       final booking = await state.createHostedRentalRequest(
         vehicle: vehicle,
         pickupDate: _pickup!,
         returnDate: _return!,
         pickupBarangayId: barangay.id,
-        pickupLocation: location,
+        pickupLocation: _vendorAddress,
       );
       if (!mounted || !sameSession()) return;
       await _showRequestedDialog(vehicle, rentalId: booking.id);
