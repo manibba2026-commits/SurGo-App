@@ -25,11 +25,7 @@ class SbRideRequestCard extends StatefulWidget {
   /// the seeded in-memory flow the demo screens have always used.
   final Future<void> Function(bool accepted)? onRespond;
 
-  const SbRideRequestCard({
-    super.key,
-    required this.request,
-    this.onRespond,
-  });
+  const SbRideRequestCard({super.key, required this.request, this.onRespond});
 
   @override
   State<SbRideRequestCard> createState() => _SbRideRequestCardState();
@@ -55,21 +51,33 @@ class _SbRideRequestCardState extends State<SbRideRequestCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${r.passengerName} wants a ride',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w800, fontSize: 13)),
-                    Text('⭐ ${r.passengerRating} · ${r.requestedAt}',
-                        style: const TextStyle(
-                            color: AppColors.muted, fontSize: 11)),
+                    Text(
+                      '${r.passengerName} wants a ride',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                    ),
+                    Text(
+                      '⭐ ${r.passengerRating} · ${r.requestedAt}',
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 11,
+                      ),
+                    ),
                   ],
                 ),
               ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(distanceLabelKm(r.distanceKm),
-                      style: const TextStyle(
-                          color: AppColors.muted, fontSize: 11)),
+                  Text(
+                    distanceLabelKm(r.distanceKm),
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 11,
+                    ),
+                  ),
                   Icon(
                     expanded ? Icons.expand_less : Icons.expand_more,
                     size: 18,
@@ -84,8 +92,9 @@ class _SbRideRequestCardState extends State<SbRideRequestCard> {
           AnimatedCrossFade(
             firstChild: const SizedBox(width: double.infinity),
             secondChild: _expandedDetails(context, r),
-            crossFadeState:
-                expanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+            crossFadeState: expanded
+                ? CrossFadeState.showSecond
+                : CrossFadeState.showFirst,
             duration: const Duration(milliseconds: 220),
             sizeCurve: Curves.easeOutCubic,
           ),
@@ -93,16 +102,22 @@ class _SbRideRequestCardState extends State<SbRideRequestCard> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(Money.format(r.fare),
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.primaryLight)),
+              Text(
+                Money.format(r.fare),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primaryLight,
+                ),
+              ),
               Row(
                 children: [
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 9)),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 9,
+                      ),
+                    ),
                     onPressed: _responding
                         ? null
                         : () => _respond(context, r, accepted: false),
@@ -113,7 +128,9 @@ class _SbRideRequestCardState extends State<SbRideRequestCard> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.secondary,
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 9),
+                        horizontal: 14,
+                        vertical: 9,
+                      ),
                     ),
                     onPressed: _responding
                         ? null
@@ -170,14 +187,20 @@ class _SbRideRequestCardState extends State<SbRideRequestCard> {
         children: [
           const TextSpan(text: '📍 '),
           TextSpan(
-              text: r.pickup,
-              style: const TextStyle(
-                  color: AppColors.text, fontWeight: FontWeight.w600)),
+            text: r.pickup,
+            style: const TextStyle(
+              color: AppColors.text,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           const TextSpan(text: ' → 🏁 '),
           TextSpan(
-              text: r.dropoff,
-              style: const TextStyle(
-                  color: AppColors.text, fontWeight: FontWeight.w600)),
+            text: r.dropoff,
+            style: const TextStyle(
+              color: AppColors.text,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           TextSpan(text: ' · ${r.etaMinutes} min'),
         ],
       ),
@@ -194,8 +217,11 @@ class _SbRideRequestCardState extends State<SbRideRequestCard> {
           const SizedBox(height: 12),
           _detailRow(Icons.payments_outlined, 'Payment', r.paymentMethod),
           const SizedBox(height: 8),
-          _detailRow(Icons.sticky_note_2_outlined, "Passenger's note",
-              r.note.isEmpty ? '—' : r.note),
+          _detailRow(
+            Icons.sticky_note_2_outlined,
+            "Passenger's note",
+            r.note.isEmpty ? '—' : r.note,
+          ),
           const SizedBox(height: 12),
           SbOutlineButton(
             label: 'View on Map',
@@ -217,18 +243,24 @@ class _SbRideRequestCardState extends State<SbRideRequestCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label.toUpperCase(),
-                  style: const TextStyle(
-                      fontSize: 10,
-                      color: AppColors.muted2,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.4)),
+              Text(
+                label.toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 10,
+                  color: AppColors.muted2,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.4,
+                ),
+              ),
               const SizedBox(height: 2),
-              Text(value,
-                  style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.4)),
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.4,
+                ),
+              ),
             ],
           ),
         ),
@@ -243,17 +275,20 @@ class _SbRideRequestCardState extends State<SbRideRequestCard> {
       isScrollControlled: true,
       backgroundColor: AppColors.panel,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (_) => Padding(
-        padding:
-            EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ClipRRect(
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(20)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(20),
+              ),
               child: SurgoMap(
                 height: 260,
                 fallbackCenter: db.mapConfig.defaultCenter,
@@ -261,6 +296,7 @@ class _SbRideRequestCardState extends State<SbRideRequestCard> {
                 markers: const [],
                 interactive: false,
                 borderRadius: BorderRadius.zero,
+                lightweight: surgoUseLightweightPreviews,
               ),
             ),
             Padding(
@@ -268,18 +304,31 @@ class _SbRideRequestCardState extends State<SbRideRequestCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('${r.passengerName}\'s trip',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w800, fontSize: 16)),
+                  Text(
+                    '${r.passengerName}\'s trip',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                    ),
+                  ),
                   const SizedBox(height: 10),
-                  _detailRow(Icons.radio_button_checked, 'Pickup',
-                      '${r.pickupPurok}, ${r.pickupBarangay}'),
+                  _detailRow(
+                    Icons.radio_button_checked,
+                    'Pickup',
+                    '${r.pickupPurok}, ${r.pickupBarangay}',
+                  ),
                   const SizedBox(height: 10),
-                  _detailRow(Icons.place_outlined, 'Dropoff',
-                      '${r.dropoffPurok}, ${r.dropoffBarangay}'),
+                  _detailRow(
+                    Icons.place_outlined,
+                    'Dropoff',
+                    '${r.dropoffPurok}, ${r.dropoffBarangay}',
+                  ),
                   const SizedBox(height: 10),
-                  _detailRow(Icons.straighten, 'Distance & ETA',
-                      '${distanceLabelKm(r.distanceKm)} · ${r.etaMinutes} min away'),
+                  _detailRow(
+                    Icons.straighten,
+                    'Distance & ETA',
+                    '${distanceLabelKm(r.distanceKm)} · ${r.etaMinutes} min away',
+                  ),
                 ],
               ),
             ),
@@ -322,21 +371,29 @@ class SbActiveRideBanner extends StatelessWidget {
                   width: 8,
                   height: 8,
                   decoration: const BoxDecoration(
-                      color: Colors.white, shape: BoxShape.circle),
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                  ),
                 ),
                 const SizedBox(width: 8),
-                const Text('ACTIVE RIDE',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 11,
-                        letterSpacing: 0.6)),
+                const Text(
+                  'ACTIVE RIDE',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 11,
+                    letterSpacing: 0.6,
+                  ),
+                ),
                 const Spacer(),
-                Text(Money.format(ride.fare),
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 14)),
+                Text(
+                  Money.format(ride.fare),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 10),
@@ -345,23 +402,34 @@ class SbActiveRideBanner extends StatelessWidget {
                 CircleAvatar(
                   radius: 18,
                   backgroundColor: Colors.white24,
-                  child: Text(ride.passengerInitials,
-                      style: const TextStyle(
-                          color: Colors.white, fontWeight: FontWeight.w800)),
+                  child: Text(
+                    ride.passengerInitials,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(ride.passengerName,
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13.5)),
-                      Text('${ride.pickup} → ${ride.dropoff}',
-                          style: const TextStyle(
-                              color: Colors.white70, fontSize: 11)),
+                      Text(
+                        ride.passengerName,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      Text(
+                        '${ride.pickup} → ${ride.dropoff}',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -373,14 +441,8 @@ class SbActiveRideBanner extends StatelessWidget {
                 ride.dropoffLongitude != null) ...[
               const SizedBox(height: 12),
               SbRoutePreview(
-                start: MapPoint(
-                  ride.pickupLatitude!,
-                  ride.pickupLongitude!,
-                ),
-                end: MapPoint(
-                  ride.dropoffLatitude!,
-                  ride.dropoffLongitude!,
-                ),
+                start: MapPoint(ride.pickupLatitude!, ride.pickupLongitude!),
+                end: MapPoint(ride.dropoffLatitude!, ride.dropoffLongitude!),
                 route: state.rideRouting.route?.points ?? const [],
                 height: 116,
                 startLabel: 'Pickup',
@@ -451,7 +513,7 @@ class SbActiveRideBanner extends StatelessWidget {
                               context,
                               completing
                                   ? 'Trip completed — the fare is settled in '
-                                      'the database'
+                                        'the database'
                                   : next.label,
                               tone: completing
                                   ? SbNoticeTone.success
@@ -477,8 +539,11 @@ class SbActiveRideBanner extends StatelessWidget {
                           );
                         } else {
                           state.advanceRide();
-                          SurgoNotice.show(context, ride.status.label,
-                              tone: SbNoticeTone.info);
+                          SurgoNotice.show(
+                            context,
+                            ride.status.label,
+                            tone: SbNoticeTone.info,
+                          );
                         }
                       },
                       child: Text(ride.status.advanceActionLabel!),

@@ -147,9 +147,9 @@ Future<RideLocationChoice?> showRideLocationPicker(
   // Never show a separate barangay/purok confirmation step. Prefer the
   // inferred match; if inference failed, fall back to the first catalog
   // barangay so a hosted write always has a service area without a popup.
-  final resolved = match ?? (barangays != null && barangays.isNotEmpty
-      ? barangays.first
-      : null);
+  final resolved =
+      match ??
+      (barangays != null && barangays.isNotEmpty ? barangays.first : null);
   if (resolved == null) return picked;
   return RideLocationChoice(
     label: picked.label,
@@ -191,6 +191,8 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
   String? _pinBarangay;
   List<GeoPlace> _remote = const [];
   List<BarangayRecord> _barangays = const [];
+  MapPoint? _focusPoint;
+  int _focusRevision = 0;
 
   @override
   void initState() {
@@ -316,6 +318,10 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
       );
       return;
     }
+    setState(() {
+      _focusPoint = point;
+      _focusRevision++;
+    });
     await _reverse(point);
   }
 
@@ -384,227 +390,241 @@ class _RidePlaceSearchState extends State<_RidePlaceSearch> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-            const SizedBox(height: 10),
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppColors.borderLight,
-                  borderRadius: BorderRadius.circular(2),
+              const SizedBox(height: 10),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.borderLight,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 17,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 17,
+                        ),
                       ),
                     ),
-                  ),
-                  SbIconButton(
-                    icon: Icons.close,
-                    onTap: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
-              child: TextField(
-                controller: _searchCtrl,
-                onChanged: _search,
-                maxLength: 160,
-                style: const TextStyle(fontSize: 13),
-                decoration: InputDecoration(
-                  hintText: 'Search a place, barangay or landmark',
-                  prefixIcon: const Icon(Icons.search, size: 20),
-                  counterText: '',
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.clear, size: 18),
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            _search('');
-                          },
-                        ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  isDense: true,
+                    SbIconButton(
+                      icon: Icons.close,
+                      onTap: () => Navigator.pop(context),
+                    ),
+                  ],
                 ),
               ),
-            ),
-            if (mapHeight > 0) const SizedBox(height: 10),
-            if (mapHeight > 0)
               Padding(
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: SurgoMap(
-                    height: mapHeight,
+                padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
+                child: TextField(
+                  controller: _searchCtrl,
+                  onChanged: _search,
+                  maxLength: 160,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: InputDecoration(
+                    hintText: 'Search a place, barangay or landmark',
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    counterText: '',
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              _search('');
+                            },
+                          ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              if (mapHeight > 0) const SizedBox(height: 10),
+              if (mapHeight > 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
+                  child: ClipRRect(
                     borderRadius: BorderRadius.circular(16),
-                  fallbackCenter: _pin ??
-                      widget.initialPoint ??
-                      AppState.instance.db.mapConfig.defaultCenter,
-                  initialZoom: 14.5,
-                  cameraPadding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
-                  showUserLocation: true,
-                  onMapTap: _reverse,
-                  onMapLongPress: _reverse,
-                  markers: [
-                    if (_pin != null)
-                      SurgoMapMarker(
-                        id: 'picked-pin',
-                        position: _pin!,
-                        icon: Icons.place,
-                        title: 'Selected location',
-                        subtitle: _pinLabel,
-                        color: AppColors.yellow,
+                    child: SurgoMap(
+                      height: mapHeight,
+                      borderRadius: BorderRadius.circular(16),
+                      fallbackCenter:
+                          _pin ??
+                          widget.initialPoint ??
+                          AppState.instance.db.mapConfig.defaultCenter,
+                      initialZoom: 14.5,
+                      cameraPadding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+                      focusPoint: _focusPoint,
+                      focusZoom: 16.5,
+                      focusRevision: _focusRevision,
+                      showUserLocation: true,
+                      onMapTap: _reverse,
+                      onMapLongPress: _reverse,
+                      markers: [
+                        if (_pin != null)
+                          SurgoMapMarker(
+                            id: 'picked-pin',
+                            position: _pin!,
+                            icon: Icons.place,
+                            title: 'Selected location',
+                            subtitle: _pinLabel,
+                            color: AppColors.yellow,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
+                child: Row(
+                  children: [
+                    Icon(
+                      _pin == null ? Icons.touch_app_outlined : Icons.place,
+                      size: 15,
+                      color: _pin == null ? AppColors.muted : AppColors.yellow,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _pin == null
+                            ? 'Tap the map to drop a pin, or pick a suggestion below.'
+                            : _resolvingPin
+                            ? 'Finding the address…'
+                            : '$_pinLabel · ${_pinBarangay ?? 'Tandag City'}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _useDeviceLocation,
+                      icon: const Icon(Icons.my_location, size: 15),
+                      label: const Text('Me'),
+                    ),
+                  ],
+                ),
+              ),
+              if (_loading) const LinearProgressIndicator(minHeight: 2),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+                  child: Text(
+                    _error!,
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                      child: Text(
+                        _query.isEmpty
+                            ? 'Search or drop a pin'
+                            : 'Address results',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                    ),
+                    if (_query.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(8, 6, 8, 8),
+                        child: Text(
+                          'Type at least two characters to search OpenStreetMap '
+                          'addresses, or tap the map to drop a pin.',
+                          style: TextStyle(
+                            color: AppColors.muted,
+                            fontSize: 12,
+                            height: 1.45,
+                          ),
+                        ),
+                      ),
+                    for (final place in remote)
+                      _PlaceTile(
+                        icon: Icons.place_outlined,
+                        title: place.label,
+                        subtitle: 'OpenStreetMap address',
+                        onTap: () => Navigator.pop(
+                          context,
+                          _choice(
+                            place.label,
+                            place.point,
+                            _barangayFromText(place.label),
+                          ),
+                        ),
+                      ),
+                    if (!widget.hosted && _query.length >= 2)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 18),
+                        child: Text(
+                          'Address search needs a hosted account. Drop a pin or '
+                          'use your current location instead.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: AppColors.muted,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    if (widget.hosted &&
+                        !_loading &&
+                        _query.length >= 2 &&
+                        remote.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 18),
+                        child: Text(
+                          'No matching place. Drop a pin on the map instead.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: AppColors.muted,
+                            fontSize: 12,
+                          ),
+                        ),
                       ),
                   ],
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
-              child: Row(
-                children: [
-                  Icon(
-                    _pin == null ? Icons.touch_app_outlined : Icons.place,
-                    size: 15,
-                    color: _pin == null
-                        ? AppColors.muted
-                        : AppColors.yellow,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      _pin == null
-                          ? 'Tap the map to drop a pin, or pick a suggestion below.'
-                          : _resolvingPin
-                          ? 'Finding the address…'
-                          : '$_pinLabel · ${_pinBarangay ?? 'Tandag City'}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.muted,
-                      ),
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: _useDeviceLocation,
-                    icon: const Icon(Icons.my_location, size: 15),
-                    label: const Text('Me'),
-                  ),
-                ],
-              ),
-            ),
-            if (_loading) const LinearProgressIndicator(minHeight: 2),
-            if (_error != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
-                child: Text(
-                  _error!,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 11.5),
+                padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
+                child: SbPrimaryButton(
+                  label: _pin == null
+                      ? 'Drop a pin to continue'
+                      : 'Use this location',
+                  icon: Icons.check_rounded,
+                  onPressed: _pin == null
+                      ? null
+                      : () => Navigator.pop(
+                          context,
+                          _choice(_pinLabel, _pin, _pinBarangay),
+                        ),
                 ),
               ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-                    child: Text(
-                      _query.isEmpty ? 'Search or drop a pin' : 'Address results',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.4,
-                        color: AppColors.muted,
-                      ),
-                    ),
-                  ),
-                  if (_query.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(8, 6, 8, 8),
-                      child: Text(
-                        'Type at least two characters to search OpenStreetMap '
-                        'addresses, or tap the map to drop a pin.',
-                        style: TextStyle(
-                          color: AppColors.muted,
-                          fontSize: 12,
-                          height: 1.45,
-                        ),
-                      ),
-                    ),
-                  for (final place in remote)
-                    _PlaceTile(
-                      icon: Icons.place_outlined,
-                      title: place.label,
-                      subtitle: 'OpenStreetMap address',
-                      onTap: () => Navigator.pop(
-                        context,
-                        _choice(
-                          place.label,
-                          place.point,
-                          _barangayFromText(place.label),
-                        ),
-                      ),
-                    ),
-                  if (!widget.hosted && _query.length >= 2)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 18),
-                      child: Text(
-                        'Address search needs a hosted account. Drop a pin or '
-                        'use your current location instead.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.muted, fontSize: 12),
-                      ),
-                    ),
-                  if (widget.hosted &&
-                      !_loading &&
-                      _query.length >= 2 &&
-                      remote.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 18),
-                      child: Text(
-                        'No matching place. Drop a pin on the map instead.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.muted, fontSize: 12),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
-              child: SbPrimaryButton(
-                label: _pin == null ? 'Drop a pin to continue' : 'Use this location',
-                icon: Icons.check_rounded,
-                onPressed: _pin == null
-                    ? null
-                    : () => Navigator.pop(
-                        context,
-                        _choice(_pinLabel, _pin, _pinBarangay),
-                      ),
-              ),
-            ),
             ],
           ),
         );
       },
     );
   }
-
 }
 
 class _PlaceTile extends StatelessWidget {
@@ -670,8 +690,9 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding:
-          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
       child: DraggableScrollableSheet(
         initialChildSize: 0.72,
         minChildSize: 0.4,
@@ -679,19 +700,22 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
         expand: false,
         builder: (context, scrollController) =>
             RepositoryView<List<BarangayRecord>>(
-          slot: DomainSlot.barangays,
-          empty: (_) => const SbEmptyState(
-            message: 'No barangays are listed for this area yet.',
-            icon: Icons.location_off_outlined,
-          ),
-          data: (context, all) => _body(context, scrollController, all),
-        ),
+              slot: DomainSlot.barangays,
+              empty: (_) => const SbEmptyState(
+                message: 'No barangays are listed for this area yet.',
+                icon: Icons.location_off_outlined,
+              ),
+              data: (context, all) => _body(context, scrollController, all),
+            ),
       ),
     );
   }
 
-  Widget _body(BuildContext context, ScrollController scrollController,
-      List<BarangayRecord> all) {
+  Widget _body(
+    BuildContext context,
+    ScrollController scrollController,
+    List<BarangayRecord> all,
+  ) {
     if (!_initialApplied) {
       _initialApplied = true;
       final hint = widget.initialBarangayName?.toLowerCase();
@@ -714,8 +738,8 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
     final filtered = _query.isEmpty
         ? all
         : all
-            .where((b) => b.name.toLowerCase().contains(_query.toLowerCase()))
-            .toList();
+              .where((b) => b.name.toLowerCase().contains(_query.toLowerCase()))
+              .toList();
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
@@ -733,9 +757,10 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
               ),
             ),
           ),
-          Text(widget.title,
-              style:
-                  const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          Text(
+            widget.title,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+          ),
           const SizedBox(height: 2),
           Text(
             barangay == null
@@ -758,8 +783,11 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
                 decoration: const InputDecoration(
                   border: InputBorder.none,
                   hintText: 'Search barangay…',
-                  prefixIcon:
-                      Icon(Icons.search, size: 18, color: AppColors.muted),
+                  prefixIcon: Icon(
+                    Icons.search,
+                    size: 18,
+                    color: AppColors.muted,
+                  ),
                   isDense: true,
                   contentPadding: EdgeInsets.symmetric(vertical: 12),
                 ),
@@ -775,20 +803,32 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
                   final b = filtered[i];
                   return SbCard(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 13),
+                      horizontal: 14,
+                      vertical: 13,
+                    ),
                     onTap: () => setState(() => _barangayId = b.id),
                     child: Row(
                       children: [
-                        const Icon(Icons.location_city,
-                            size: 18, color: AppColors.muted),
+                        const Icon(
+                          Icons.location_city,
+                          size: 18,
+                          color: AppColors.muted,
+                        ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Text(b.name,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w700, fontSize: 13)),
+                          child: Text(
+                            b.name,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
                         ),
-                        const Icon(Icons.chevron_right,
-                            size: 16, color: AppColors.muted),
+                        const Icon(
+                          Icons.chevron_right,
+                          size: 16,
+                          color: AppColors.muted,
+                        ),
                       ],
                     ),
                   );
@@ -808,9 +848,13 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(barangay.name,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w800, fontSize: 14)),
+                  child: Text(
+                    barangay.name,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -859,16 +903,16 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
               onPressed: _purok == null
                   ? null
                   : () => Navigator.pop(
-                        context,
-                        widget.structured
-                            ? PickedLocation(
-                                barangayId: barangay.id,
-                                barangayName: barangay.name,
-                                purokId: _purokId,
-                                purokName: _purok,
-                              )
-                            : '$_purok, ${barangay.name}',
-                      ),
+                      context,
+                      widget.structured
+                          ? PickedLocation(
+                              barangayId: barangay.id,
+                              barangayName: barangay.name,
+                              purokId: _purokId,
+                              purokName: _purok,
+                            )
+                          : '$_purok, ${barangay.name}',
+                    ),
             ),
           ],
         ],

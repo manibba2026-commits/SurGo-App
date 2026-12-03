@@ -37,6 +37,9 @@ class _AssistedBookingScreenState extends State<AssistedBookingScreen> {
   String channel = 'App';
   bool _submitting = false;
 
+  /// The full-screen picker owns the only MapLibre surface while it is open.
+  bool _picking = false;
+
   late RideLocationChoice _pickup;
   late RideLocationChoice _destination;
 
@@ -66,17 +69,28 @@ class _AssistedBookingScreenState extends State<AssistedBookingScreen> {
         mounted &&
         identical(registry, state.repositories) &&
         userId == state.identity?.userId;
-    final picked = await showRideLocationPicker(
-      context,
-      title: isPickup ? 'Pickup location' : 'Destination',
-      initialPoint: (isPickup ? _pickup : _destination).point,
-    );
-    if (!current() || picked == null) return;
+    setState(() => _picking = true);
+    RideLocationChoice? picked;
+    try {
+      picked = await showRideLocationPicker(
+        context,
+        title: isPickup ? 'Pickup location' : 'Destination',
+        initialPoint: (isPickup ? _pickup : _destination).point,
+      );
+    } catch (_) {
+      picked = null;
+    }
+    if (!mounted) return;
+    if (!current() || picked == null) {
+      setState(() => _picking = false);
+      return;
+    }
     setState(() {
+      _picking = false;
       if (isPickup) {
-        _pickup = picked;
+        _pickup = picked!;
       } else {
-        _destination = picked;
+        _destination = picked!;
       }
     });
   }
@@ -157,7 +171,8 @@ class _AssistedBookingScreenState extends State<AssistedBookingScreen> {
             ),
             onTap: () => _pick(isPickup: false),
           ),
-          if (_pickup.point != null || _destination.point != null) ...[
+          if (!_picking &&
+              (_pickup.point != null || _destination.point != null)) ...[
             const SizedBox(height: 12),
             _routePreview(),
           ],
@@ -230,7 +245,7 @@ class _AssistedBookingScreenState extends State<AssistedBookingScreen> {
   Future<void> _submit(AppState state) async {
     if (_submitting) return;
     if (state.liveRideRequest != null) {
-      Navigator.pushNamed(context, '/matching');
+      Navigator.pushReplacementNamed(context, '/matching');
       return;
     }
     final phone = normalizePhoneNumber(phoneCtrl.text);

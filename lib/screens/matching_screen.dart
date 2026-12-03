@@ -61,6 +61,11 @@ class _MatchingScreenState extends State<MatchingScreen> {
   /// acceptance listener cannot push it twice while the route animates.
   bool _openingLiveTrip = false;
 
+  /// Camera target while a rider is proposed or assigned.
+  MapPoint? _focusPoint;
+  int _focusRevision = 0;
+  String? _focusedRiderId;
+
   @override
   void initState() {
     super.initState();
@@ -74,6 +79,8 @@ class _MatchingScreenState extends State<MatchingScreen> {
       final request = state.myRideRequest;
       if (request != null) state.syncRideRoute(request);
       if (request?.status == RideStatus.searching) unawaited(_dispatch());
+      final rider = _riderFor(request?.riderId) ?? state.rideProposal?.rider;
+      if (rider != null) _focusRider(rider);
       // Reopening this screen on a request the rider already accepted must land
       // on the trip, not on a read-only "request sent" card.
       _enterLiveTripIfCommitted();
@@ -128,6 +135,10 @@ class _MatchingScreenState extends State<MatchingScreen> {
     _observedStatus = request?.status;
     _observedRiderId = request?.riderId;
     _requestRevision++;
+    if (request?.riderId != null) {
+      final rider = _riderFor(request!.riderId) ?? state.rideProposal?.rider;
+      if (rider != null) _focusRider(rider);
+    }
     if (request?.status == RideStatus.searching) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_dispatch());
@@ -182,6 +193,7 @@ class _MatchingScreenState extends State<MatchingScreen> {
         _searching = false;
         _exhausted = outcome == MatchOutcome.noRidersAvailable;
       });
+      if (proposal != null) _focusRider(proposal.rider);
     } on RepositoryFailure catch (failure) {
       if (!mounted) return;
       setState(() => _searching = false);
@@ -303,6 +315,16 @@ class _MatchingScreenState extends State<MatchingScreen> {
     return null;
   }
 
+  /// Flies the camera to a newly proposed/assigned rider, once per rider.
+  void _focusRider(MapRider? rider) {
+    if (!mounted || rider == null || rider.id == _focusedRiderId) return;
+    _focusedRiderId = rider.id;
+    setState(() {
+      _focusPoint = rider.position;
+      _focusRevision++;
+    });
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: state,
@@ -396,6 +418,9 @@ class _MatchingScreenState extends State<MatchingScreen> {
         fallbackCenter: pickup ?? state.db.mapConfig.defaultCenter,
         pulseCenter: _searching ? pickup : null,
         cameraPadding: const EdgeInsets.fromLTRB(24, 80, 24, 20),
+        focusPoint: _focusPoint,
+        focusZoom: 16,
+        focusRevision: _focusRevision,
         routeIsEstimate: state.rideRouting.route == null,
         // The passenger's pickup -> destination route always stays blue.
         routeColor: SurgoMap.defaultRouteColor,
@@ -679,14 +704,8 @@ class _MatchingScreenState extends State<MatchingScreen> {
             request.dropoffLongitude != null) ...[
           const SizedBox(height: 14),
           SbRoutePreview(
-            start: MapPoint(
-              request.pickupLatitude!,
-              request.pickupLongitude!,
-            ),
-            end: MapPoint(
-              request.dropoffLatitude!,
-              request.dropoffLongitude!,
-            ),
+            start: MapPoint(request.pickupLatitude!, request.pickupLongitude!),
+            end: MapPoint(request.dropoffLatitude!, request.dropoffLongitude!),
             route: state.rideRouting.route?.points ?? const [],
             startLabel: 'Pickup',
             endLabel: 'Destination',

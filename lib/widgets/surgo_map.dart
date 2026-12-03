@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:maplibre/maplibre.dart' as ml;
 import '../data/db_models.dart';
 import '../services/location_service.dart';
 import '../services/map_bootstrap.dart';
+import '../services/map_route_observer.dart';
 import '../theme/app_colors.dart';
 import 'flow_scaffold.dart';
 import 'surgo_notice.dart';
@@ -29,6 +31,15 @@ import 'surgo_notice.dart';
 bool get _hasMapTilerKey => MapBootstrap.hasKey;
 const _kRouteBlue = Color(0xFF4A90E2);
 const _kAttribution = '© MapTiler · © OpenStreetMap contributors';
+
+/// Compact cards use a painted route preview on phone-sized browsers. A
+/// single MapLibre surface is already expensive on iOS Safari; stacking the
+/// matching map, the proposal preview, and the map left alive underneath was
+/// enough to make Safari reload the whole tab under memory pressure.
+bool get surgoUseLightweightPreviews =>
+    kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.android);
 
 /// Shown when no key is configured.
 const _kMissingKeyMessage =
@@ -163,6 +174,21 @@ class SurgoMap extends StatefulWidget {
   /// touch devices where a precise tap is hard.
   final ValueChanged<MapPoint>? onMapLongPress;
 
+  /// Draws the painted fallback preview instead of creating a native map. Used
+  /// for compact cards on mobile web so only one MapLibre/WebGL surface is
+  /// alive at a time.
+  final bool lightweight;
+
+  /// When set, the camera flies to this point. [focusRevision] lets a caller
+  /// re-center even when the same point is chosen again.
+  final MapPoint? focusPoint;
+  final double focusZoom;
+  final int focusRevision;
+
+  /// When true, the native map is released while an opaque page route covers
+  /// this one. The screen keeps its state and rebuilds the map when visible.
+  final bool suspendWhenCovered;
+
   const SurgoMap({
     super.key,
     required this.markers,
@@ -185,6 +211,11 @@ class SurgoMap extends StatefulWidget {
     this.cameraPadding = EdgeInsets.zero,
     this.onMapTap,
     this.onMapLongPress,
+    this.lightweight = false,
+    this.focusPoint,
+    this.focusZoom = 16,
+    this.focusRevision = 0,
+    this.suspendWhenCovered = true,
   });
 
   @override
@@ -226,11 +257,24 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
   bool _deniedOnce = false;
   bool? _reduceMotion;
 
+  /// True while an opaque page route covers this map. The native MapLibre
+  /// surface is removed from the tree so its WebGL context and tile caches are
+  /// released; the widget state (route, markers, camera) is kept.
+  bool _covered = false;
+  Route<dynamic>? _hostRoute;
+
   @override
   void initState() {
     super.initState();
     _route = List.of(widget.route);
     _markerIds = widget.markers.map((m) => m.id).toSet();
+    if (widget.focusPoint != null) {
+      _previewCenter = widget.focusPoint;
+      // Start a touch wider than the requested zoom so a freshly created map
+      // can play a small zoom-in instead of snapping straight to the point.
+      _previewZoom = widget.focusZoom - 1.5;
+    }
+    MapRouteObserver.instance.revision.addListener(_onTopRouteChanged);
     _routeAnimation = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1100),
@@ -247,7 +291,9 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
     _routeAnimation.addListener(_syncRouteFeatures);
     _routeAnimation.addStatusListener((status) {
       if (status == AnimationStatus.completed) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _debugNativeRoute());
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _debugNativeRoute(),
+        );
       }
     });
     if (_hasMapTilerKey) _startLoadTimeout();
@@ -313,6 +359,58 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
       _reduceMotion = reduceMotion;
       _animateRoute();
     }
+    _hostRoute = ModalRoute.of(context);
+    final covered =
+        widget.suspendWhenCovered &&
+        MapRouteObserver.instance.covers(_hostRoute);
+    if (covered != _covered) {
+      _covered = covered;
+      if (covered) {
+        _releaseNativeMap();
+      } else {
+        _prepareMapRemount();
+      }
+    }
+  }
+
+  void _onTopRouteChanged() {
+    if (!mounted) return;
+    final covered =
+        widget.suspendWhenCovered &&
+        MapRouteObserver.instance.covers(_hostRoute);
+    if (covered == _covered) return;
+    setState(() {
+      _covered = covered;
+      if (covered) {
+        _releaseNativeMap();
+      } else {
+        _prepareMapRemount();
+      }
+    });
+  }
+
+  /// Drops our reference to MapLibre's controller before the widget is
+  /// unmounted. The MapLibre widget disposes the real map and its WebGL
+  /// context when it leaves the tree.
+  void _releaseNativeMap() {
+    _loadTimeout?.cancel();
+    _readyTimer?.cancel();
+    _mapController = null;
+    _styleLoaded = false;
+    _routeSourcesReady = false;
+    _cameraIdle = false;
+    _waitingForIdle = true;
+  }
+
+  /// A fresh native map will be created after the covering route is popped.
+  void _prepareMapRemount() {
+    _mapGeneration++;
+    _waitingForIdle = true;
+    _loadTimedOut = false;
+    _styleLoaded = false;
+    _routeSourcesReady = false;
+    _cameraIdle = false;
+    if (_hasMapTilerKey) _startLoadTimeout();
   }
 
   @override
@@ -376,14 +474,30 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
     } else if (!oldWidget.showUserLocation) {
       _resolveUserLocation(recenter: false);
     }
-    if (routeChanged ||
-        markersChanged ||
-        oldWidget.cameraPadding != widget.cameraPadding ||
-        oldWidget.fallbackCenter?.latitude != widget.fallbackCenter?.latitude ||
-        oldWidget.fallbackCenter?.longitude !=
-            widget.fallbackCenter?.longitude ||
-        oldWidget.initialZoom != widget.initialZoom ||
-        oldWidget.showUserLocation != widget.showUserLocation) {
+    final focusChanged =
+        widget.focusRevision != oldWidget.focusRevision ||
+        (widget.focusPoint != null &&
+            !_samePoint(widget.focusPoint!, oldWidget.focusPoint)) ||
+        (widget.focusPoint != null && widget.focusZoom != oldWidget.focusZoom);
+    if (focusChanged && widget.focusPoint != null) {
+      _previewCenter = widget.focusPoint;
+      _previewZoom = widget.focusZoom;
+      _scheduleFocusAnimation();
+    }
+    final focusCleared =
+        oldWidget.focusPoint != null && widget.focusPoint == null;
+    if (!focusChanged &&
+        widget.focusPoint == null &&
+        (focusCleared ||
+            routeChanged ||
+            markersChanged ||
+            oldWidget.cameraPadding != widget.cameraPadding ||
+            oldWidget.fallbackCenter?.latitude !=
+                widget.fallbackCenter?.latitude ||
+            oldWidget.fallbackCenter?.longitude !=
+                widget.fallbackCenter?.longitude ||
+            oldWidget.initialZoom != widget.initialZoom ||
+            oldWidget.showUserLocation != widget.showUserLocation)) {
       _previewCenter = null;
       _previewZoom = null;
       _scheduleCameraFit();
@@ -533,6 +647,7 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    MapRouteObserver.instance.revision.removeListener(_onTopRouteChanged);
     _loadTimeout?.cancel();
     _readyTimer?.cancel();
     _mapController = null;
@@ -607,12 +722,52 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
 
   void _scheduleCameraFit() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _fitCamera();
+      if (mounted && !_covered) _fitCamera();
     });
   }
 
+  void _scheduleFocusAnimation() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _covered) return;
+      final point = widget.focusPoint;
+      if (point == null) return;
+      unawaited(_animateToPoint(point, widget.focusZoom));
+    });
+  }
+
+  /// Flies the camera to [point]. The caller already stored the target in
+  /// `_previewCenter`/`_previewZoom`, so a rebuild cannot undo the move.
+  Future<void> _animateToPoint(MapPoint point, double zoom) async {
+    _previewCenter = point;
+    _previewZoom = zoom;
+    final controller = _mapController;
+    if (controller == null) {
+      if (mounted) setState(() {});
+      return;
+    }
+    try {
+      if (_reduceMotion == true) {
+        await controller.moveCamera(
+          center: _geographic(point),
+          zoom: zoom,
+          padding: _frame.padding,
+        );
+      } else {
+        await controller.animateCamera(
+          center: _geographic(point),
+          zoom: zoom,
+          padding: _frame.padding,
+          nativeDuration: const Duration(milliseconds: 900),
+          webMaxDuration: const Duration(milliseconds: 900),
+        );
+      }
+    } catch (_) {
+      // A route transition can dispose the native map mid-flight.
+    }
+  }
+
   Future<void> _fitCamera() async {
-    if (_mapSize.isEmpty) return;
+    if (_mapSize.isEmpty || _covered) return;
     final frame = _frame;
     // Cache the fitted camera here, outside of `build`, so rider/route
     // animation frames cannot mutate it (which previously cascaded into
@@ -666,7 +821,8 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
           if (!mounted || generation != _mapGeneration) return;
           debugPrint('SURGO_MAP_EVENT created generation=$generation');
           _mapController = controller;
-          _fitCamera();
+          unawaited(_fitCamera());
+          if (widget.focusPoint != null) _scheduleFocusAnimation();
         },
         onStyleLoaded: (_) {
           if (!mounted || generation != _mapGeneration) return;
@@ -830,6 +986,16 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    if (_covered) {
+      return ClipRRect(
+        borderRadius: widget.borderRadius ?? BorderRadius.circular(18),
+        child: SizedBox(
+          height: widget.height,
+          child: const ColoredBox(color: AppColors.bg),
+        ),
+      );
+    }
+    final useNative = _hasMapTilerKey && !widget.lightweight;
     return ClipRRect(
       borderRadius: widget.borderRadius ?? BorderRadius.circular(18),
       child: SizedBox(
@@ -839,27 +1005,29 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
             final size = constraints.biggest;
             if (_mapSize != size) {
               _mapSize = size;
-              _previewCenter = null;
-              _previewZoom = null;
+              if (widget.focusPoint == null) {
+                _previewCenter = null;
+                _previewZoom = null;
+              }
               _scheduleCameraFit();
             }
             return AnimatedBuilder(
-              animation: _hasMapTilerKey
+              animation: useNative
                   ? _markerAnimation
                   : Listenable.merge([_routeAnimation, _markerAnimation]),
               builder: (context, _) {
                 final frame = _frame;
-                final drawnRoute = _hasMapTilerKey
+                final drawnRoute = useNative
                     ? _route
                     : _partialRoute(_route, _routeAnimation.value);
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    if (_hasMapTilerKey)
+                    if (useNative)
                       _renderer(frame)
                     else
                       _offlinePreview(frame, drawnRoute),
-                    if (!_hasMapTilerKey ||
+                    if ((!useNative && !_hasMapTilerKey) ||
                         (_route.length >= 2 && widget.routeIsEstimate))
                       Positioned(
                         left: widget.cameraPadding.left + 12,
@@ -877,27 +1045,28 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
                           ),
                         ),
                       ),
-                    Positioned(
-                      left: widget.cameraPadding.left + 8,
-                      right:
-                          widget.cameraPadding.right +
-                          (widget.showUserLocation && widget.interactive
-                              ? 60
-                              : 8),
-                      bottom: widget.cameraPadding.bottom + 6,
-                      child: IgnorePointer(
-                        child: Align(
-                          alignment: Alignment.bottomLeft,
-                          child: _MapLabel(
-                            text: _hasMapTilerKey
-                                ? _kAttribution
-                                : _kMissingKeyMessage,
-                            warning: !_hasMapTilerKey,
+                    if (useNative || !_hasMapTilerKey)
+                      Positioned(
+                        left: widget.cameraPadding.left + 8,
+                        right:
+                            widget.cameraPadding.right +
+                            (widget.showUserLocation && widget.interactive
+                                ? 60
+                                : 8),
+                        bottom: widget.cameraPadding.bottom + 6,
+                        child: IgnorePointer(
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            child: _MapLabel(
+                              text: useNative
+                                  ? _kAttribution
+                                  : _kMissingKeyMessage,
+                              warning: !_hasMapTilerKey,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    if (_hasMapTilerKey && _waitingForIdle)
+                    if (useNative && _waitingForIdle)
                       Positioned(
                         left: widget.cameraPadding.left,
                         top: widget.cameraPadding.top,
@@ -1348,6 +1517,9 @@ bool _samePoints(List<MapPoint> a, List<MapPoint> b) {
   }
   return true;
 }
+
+bool _samePoint(MapPoint a, MapPoint? b) =>
+    b != null && a.latitude == b.latitude && a.longitude == b.longitude;
 
 // Normalized Web Mercator, shared by offline geometry and native camera fitting.
 Offset _worldPoint(MapPoint point) {

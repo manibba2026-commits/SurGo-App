@@ -23,6 +23,7 @@ class SbRoutePreview extends StatelessWidget {
     this.helperPoint,
     this.helperLabel = 'Rider',
     this.helperSubtitle = 'Last shared position',
+    this.lightweight,
   });
 
   final MapPoint start;
@@ -46,6 +47,11 @@ class SbRoutePreview extends StatelessWidget {
   final String helperLabel;
   final String helperSubtitle;
 
+  /// Overrides the default. On phone-sized web builds this is normally true,
+  /// so a card does not add a second MapLibre/WebGL surface next to the
+  /// full-screen map.
+  final bool? lightweight;
+
   @override
   Widget build(BuildContext context) {
     final color = active ? AppColors.success : SurgoMap.defaultRouteColor;
@@ -59,12 +65,11 @@ class SbRoutePreview extends StatelessWidget {
         showUserLocation: false,
         initialZoom: 13.5,
         cameraPadding: const EdgeInsets.fromLTRB(18, 26, 18, 26),
+        lightweight: lightweight ?? surgoUseLightweightPreviews,
         route: points,
         routeIsEstimate: route.length < 2,
         routeColor: color,
-        secondaryRoute: helperPoint == null
-            ? const []
-            : [start, helperPoint!],
+        secondaryRoute: helperPoint == null ? const [] : [start, helperPoint!],
         secondaryRouteColor: AppColors.success,
         markers: [
           SurgoMapMarker(

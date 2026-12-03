@@ -45,6 +45,9 @@ class _PasuyoPostScreenState extends State<PasuyoPostScreen> {
   MapPoint? _dropoffPoint;
   bool _bookedForSomeone = false;
   bool _submitting = false;
+
+  /// The full-screen picker owns the only MapLibre surface while it is open.
+  bool _picking = false;
   int _budget = 15000;
 
   /// Hosted writes go straight to Postgres and need the barangay id, while the
@@ -71,10 +74,7 @@ class _PasuyoPostScreenState extends State<PasuyoPostScreen> {
   /// Keeps the chosen barangay and purok ids so the database row can reference
   /// them instead of a free-text label, and remembers the real pin for the
   /// shared map preview.
-  void _applyRideLocation(
-    RideLocationChoice picked, {
-    required bool isPickup,
-  }) {
+  void _applyRideLocation(RideLocationChoice picked, {required bool isPickup}) {
     setState(() {
       if (isPickup) {
         _pickup = picked.label;
@@ -102,14 +102,22 @@ class _PasuyoPostScreenState extends State<PasuyoPostScreen> {
         mounted &&
         identical(registry, state.repositories) &&
         userId == state.identity?.userId;
-    final picked = await showRideLocationPicker(
-      context,
-      title: isPickup ? 'Pickup location' : 'Drop-off location',
-      initialPoint: isPickup ? _pickupPoint : _dropoffPoint,
-    );
+    setState(() => _picking = true);
+    RideLocationChoice? picked;
+    try {
+      picked = await showRideLocationPicker(
+        context,
+        title: isPickup ? 'Pickup location' : 'Drop-off location',
+        initialPoint: isPickup ? _pickupPoint : _dropoffPoint,
+      );
+    } catch (_) {
+      picked = null;
+    }
+    if (!mounted) return;
     if (current() && picked != null) {
       _applyRideLocation(picked, isPickup: isPickup);
     }
+    setState(() => _picking = false);
   }
 
   void _addItem(String raw) {
@@ -378,7 +386,7 @@ class _PasuyoPostScreenState extends State<PasuyoPostScreen> {
               ),
               onTap: () => _pickLocation(isPickup: false),
             ),
-            if (_pickupPoint != null && _dropoffPoint != null) ...[
+            if (!_picking && _pickupPoint != null && _dropoffPoint != null) ...[
               const SizedBox(height: 12),
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../data/db_models.dart';
 import '../data/db_service.dart';
 import '../repositories/repository_failure.dart';
 import '../state/app_state.dart';
@@ -12,7 +13,12 @@ import '../widgets/surgo_map.dart';
 import '../widgets/surgo_notice.dart';
 
 class BookingScreen extends StatefulWidget {
-  const BookingScreen({super.key, this.forPassenger, this.contactNumber, this.requestChannel});
+  const BookingScreen({
+    super.key,
+    this.forPassenger,
+    this.contactNumber,
+    this.requestChannel,
+  });
 
   final String? forPassenger;
   final String? contactNumber;
@@ -24,6 +30,13 @@ class BookingScreen extends StatefulWidget {
 
 class _BookingScreenState extends State<BookingScreen> {
   bool _submitting = false;
+
+  /// True while the full-screen picker is open. The booking map is removed
+  /// from the tree so the picker's map is the only live WebGL surface.
+  bool _picking = false;
+
+  MapPoint? _focusPoint;
+  int _focusRevision = 0;
 
   @override
   void initState() {
@@ -43,46 +56,51 @@ class _BookingScreenState extends State<BookingScreen> {
         title: 'Find rider',
         stateKey: 'booking',
         sheetFraction: 0.6,
-        map: SurgoMap(
-          height: MediaQuery.sizeOf(context).height * 0.4,
-          borderRadius: BorderRadius.zero,
-          fallbackCenter:
-              state.bookingPickup ??
-              state.bookingDestination ??
-              db.mapConfig.defaultCenter,
-          initialZoom: db.mapConfig.defaultZoom,
-          showUserLocation: false,
-          cameraPadding: const EdgeInsets.fromLTRB(24, 80, 24, 20),
-          routeIsEstimate: state.bookingRouting.route == null,
-          route:
-              state.bookingRouting.route?.points ??
-              [
-                if (state.bookingPickup != null &&
-                    state.bookingDestination != null) ...[
-                  state.bookingPickup!,
-                  state.bookingDestination!,
+        map: _picking
+            ? const ColoredBox(color: AppColors.bg)
+            : SurgoMap(
+                height: MediaQuery.sizeOf(context).height * 0.4,
+                borderRadius: BorderRadius.zero,
+                fallbackCenter:
+                    state.bookingPickup ??
+                    state.bookingDestination ??
+                    db.mapConfig.defaultCenter,
+                initialZoom: db.mapConfig.defaultZoom,
+                showUserLocation: false,
+                cameraPadding: const EdgeInsets.fromLTRB(24, 80, 24, 20),
+                focusPoint: _focusPoint,
+                focusZoom: 16.5,
+                focusRevision: _focusRevision,
+                routeIsEstimate: state.bookingRouting.route == null,
+                route:
+                    state.bookingRouting.route?.points ??
+                    [
+                      if (state.bookingPickup != null &&
+                          state.bookingDestination != null) ...[
+                        state.bookingPickup!,
+                        state.bookingDestination!,
+                      ],
+                    ],
+                markers: [
+                  if (state.bookingPickup != null)
+                    SurgoMapMarker(
+                      id: 'pickup',
+                      position: state.bookingPickup!,
+                      icon: Icons.person_pin_circle_outlined,
+                      title: 'Pickup',
+                      subtitle: state.pickupLabel,
+                    ),
+                  if (state.bookingDestination != null)
+                    SurgoMapMarker(
+                      id: 'destination',
+                      position: state.bookingDestination!,
+                      icon: Icons.place_outlined,
+                      title: 'Destination',
+                      subtitle: state.destinationLabel,
+                      color: const Color(0xFFFFB84D),
+                    ),
                 ],
-              ],
-          markers: [
-            if (state.bookingPickup != null)
-              SurgoMapMarker(
-                id: 'pickup',
-                position: state.bookingPickup!,
-                icon: Icons.person_pin_circle_outlined,
-                title: 'Pickup',
-                subtitle: state.pickupLabel,
               ),
-            if (state.bookingDestination != null)
-              SurgoMapMarker(
-                id: 'destination',
-                position: state.bookingDestination!,
-                icon: Icons.place_outlined,
-                title: 'Destination',
-                subtitle: state.destinationLabel,
-                color: const Color(0xFFFFB84D),
-              ),
-          ],
-        ),
         sheet: Column(
           children: [
             Expanded(
@@ -95,8 +113,10 @@ class _BookingScreenState extends State<BookingScreen> {
                   ),
                   const SizedBox(height: 12),
                   if (widget.forPassenger != null) ...[
-                    Text('Passenger: ${widget.forPassenger}',
-                        style: const TextStyle(color: AppColors.muted)),
+                    Text(
+                      'Passenger: ${widget.forPassenger}',
+                      style: const TextStyle(color: AppColors.muted),
+                    ),
                     const SizedBox(height: 12),
                   ],
                   SbField(
@@ -106,42 +126,14 @@ class _BookingScreenState extends State<BookingScreen> {
                       color: AppColors.secondary,
                       square: false,
                     ),
-                    onTap: () async {
-                      final picked = await showRideLocationPicker(
-                        context,
-                        title: 'Set pickup location',
-                        initialPoint: state.bookingPickup,
-                      );
-                      if (picked != null) {
-                        state.setPickup(
-                          picked.label,
-                          coordinates: picked.point,
-                          barangayName: picked.barangayName,
-                          purokName: picked.purokName,
-                        );
-                      }
-                    },
+                    onTap: () => _pickLocation(isPickup: true),
                   ),
                   const SizedBox(height: 8),
                   SbField(
                     label: 'Destination',
                     value: state.destinationLabel,
                     leading: const _Dot(color: Color(0xFFFFB84D), square: true),
-                    onTap: () async {
-                      final picked = await showRideLocationPicker(
-                        context,
-                        title: 'Set destination',
-                        initialPoint: state.bookingDestination,
-                      );
-                      if (picked != null) {
-                        state.setDestination(
-                          picked.label,
-                          coordinates: picked.point,
-                          barangayName: picked.barangayName,
-                          purokName: picked.purokName,
-                        );
-                      }
-                    },
+                    onTap: () => _pickLocation(isPickup: false),
                   ),
                   const SizedBox(height: 16),
                   _priceBreakdown(state),
@@ -159,8 +151,11 @@ class _BookingScreenState extends State<BookingScreen> {
                 feedback: _submitting
                     ? SbButtonFeedback.loading
                     : SbButtonFeedback.idle,
-                onPressed: _submitting || state.passengerRideLoading ||
-                    (state.liveRideRequest == null && state.bookingRouting.loading)
+                onPressed:
+                    _submitting ||
+                        state.passengerRideLoading ||
+                        (state.liveRideRequest == null &&
+                            state.bookingRouting.loading)
                     ? null
                     : () => _submit(state),
               ),
@@ -171,10 +166,53 @@ class _BookingScreenState extends State<BookingScreen> {
     );
   }
 
+  Future<void> _pickLocation({required bool isPickup}) async {
+    final state = AppState.instance;
+    setState(() => _picking = true);
+    RideLocationChoice? picked;
+    try {
+      picked = await showRideLocationPicker(
+        context,
+        title: isPickup ? 'Set pickup location' : 'Set destination',
+        initialPoint: isPickup ? state.bookingPickup : state.bookingDestination,
+      );
+    } catch (_) {
+      picked = null;
+    }
+    if (!mounted) return;
+    if (picked == null) {
+      setState(() => _picking = false);
+      return;
+    }
+    if (isPickup) {
+      state.setPickup(
+        picked.label,
+        coordinates: picked.point,
+        barangayName: picked.barangayName,
+        purokName: picked.purokName,
+      );
+    } else {
+      state.setDestination(
+        picked.label,
+        coordinates: picked.point,
+        barangayName: picked.barangayName,
+        purokName: picked.purokName,
+      );
+    }
+    final point = picked.point;
+    setState(() {
+      _picking = false;
+      if (point != null) {
+        _focusPoint = point;
+        _focusRevision++;
+      }
+    });
+  }
+
   Future<void> _submit(AppState state) async {
     if (_submitting) return;
     if (state.liveRideRequest != null) {
-      Navigator.pushNamed(context, '/matching');
+      Navigator.pushReplacementNamed(context, '/matching');
       return;
     }
     if (state.bookingPickup == null || state.bookingDestination == null) {
@@ -201,7 +239,7 @@ class _BookingScreenState extends State<BookingScreen> {
         );
       }
       if (!mounted) return;
-      Navigator.pushNamed(context, '/matching');
+      Navigator.pushReplacementNamed(context, '/matching');
     } on RepositoryFailure catch (failure) {
       if (!mounted) return;
       SurgoNotice.show(

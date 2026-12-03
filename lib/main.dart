@@ -32,6 +32,7 @@ import 'repositories/backend.dart';
 import 'repositories/repository_registry.dart';
 import 'services/supabase_bootstrap.dart';
 import 'services/map_bootstrap.dart';
+import 'services/map_route_observer.dart';
 import 'services/passenger_ride_session.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
@@ -105,6 +106,7 @@ class _SurGoAppState extends State<SurGoApp> {
     final state = AppState.instance;
     return MaterialApp(
       navigatorKey: _navigatorKey,
+      navigatorObservers: [MapRouteObserver.instance],
       builder: (context, child) => ListenableBuilder(
         listenable: state,
         builder: (context, _) {

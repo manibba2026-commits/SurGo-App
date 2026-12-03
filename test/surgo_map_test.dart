@@ -5,6 +5,7 @@ import 'package:maplibre/maplibre.dart' as ml;
 import 'package:maplibre_platform_interface/maplibre_platform_interface.dart'
     show LayerManager, MapLibrePlatform;
 import 'package:surgo/data/db_models.dart';
+import 'package:surgo/services/map_route_observer.dart';
 import 'package:surgo/theme/app_colors.dart';
 import 'package:surgo/widgets/surgo_map.dart';
 
@@ -44,6 +45,20 @@ class _FakeMapState extends ml.MapLibreMapState {
     double? zoom,
     double? bearing,
     double? pitch,
+    EdgeInsets padding = EdgeInsets.zero,
+  }) async {
+    moves.add((center, zoom, padding));
+  }
+
+  @override
+  Future<void> animateCamera({
+    ml.Geographic? center,
+    double? zoom,
+    double? bearing,
+    double? pitch,
+    Duration nativeDuration = const Duration(seconds: 2),
+    double webSpeed = 1.2,
+    Duration? webMaxDuration,
     EdgeInsets padding = EdgeInsets.zero,
   }) async {
     moves.add((center, zoom, padding));
@@ -147,6 +162,11 @@ void main() {
     expect(map.cameraPadding, EdgeInsets.zero);
     expect(map.showUserLocation, isTrue);
     expect(map.initialZoom, 15);
+    expect(map.lightweight, isFalse);
+    expect(map.focusPoint, isNull);
+    expect(map.focusZoom, 16);
+    expect(map.focusRevision, 0);
+    expect(map.suspendWhenCovered, isTrue);
     expect(surgoMarkerIcon('motorcycle'), Icons.two_wheeler);
     expect(surgoMarkerIcon('unknown'), Icons.place);
   });
@@ -1056,6 +1076,113 @@ void main() {
         expect(identical(renderer(tester).layers[i], oldLayers[i]), isFalse);
       }
       await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('focus revision flies the camera to the chosen point', (
+      tester,
+    ) async {
+      SurgoMap map(int revision, MapPoint point) => SurgoMap(
+        markers: const [],
+        showUserLocation: false,
+        fallbackCenter: _center,
+        focusPoint: point,
+        focusRevision: revision,
+        focusZoom: 17,
+      );
+      await tester.pumpWidget(_host(map(0, _pickup)));
+      final state = platform.states.single;
+      final firstMap = renderer(tester);
+      firstMap.onMapCreated!(state);
+      firstMap.onEvent!(const ml.MapEventCameraIdle());
+      await tester.pump();
+      final before = state.moves.length;
+
+      await tester.pumpWidget(_host(map(1, _destination)));
+      await tester.pump();
+      expect(state.moves.length, greaterThan(before));
+      final move = state.moves.last;
+      expect(move.$1!.lat, closeTo(_destination.latitude, 1e-9));
+      expect(move.$1!.lon, closeTo(_destination.longitude, 1e-9));
+      expect(move.$2, 17);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('explicit focus is not overridden by a route update', (
+      tester,
+    ) async {
+      SurgoMap map(MapPoint destination) => SurgoMap(
+        markers: const [],
+        route: [_pickup, destination],
+        showUserLocation: false,
+        focusPoint: _center,
+        focusRevision: 3,
+        focusZoom: 17,
+      );
+      await tester.pumpWidget(_host(map(_destination)));
+      final state = platform.states.single;
+      renderer(tester).onMapCreated!(state);
+      await tester.pump();
+      final before = state.moves.length;
+      await tester.pumpWidget(_host(map(const MapPoint(9.2, 126.4))));
+      await tester.pump();
+      expect(state.moves, hasLength(before));
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('lightweight cards never allocate a native map', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(
+          const SurgoMap(
+            markers: [],
+            showUserLocation: false,
+            lightweight: true,
+          ),
+        ),
+      );
+      expect(find.byType(ml.MapLibreMap), findsNothing);
+      expect(find.byKey(_previewKey), findsOneWidget);
+      expect(platform.states, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('map releases its native surface under an opaque page', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: [MapRouteObserver.instance],
+          home: const Scaffold(
+            body: SurgoMap(markers: [], showUserLocation: false),
+          ),
+        ),
+      );
+      final firstMap = renderer(tester);
+      final firstState = platform.states.single;
+      firstMap.onMapCreated!(firstState);
+      firstMap.onEvent!(const ml.MapEventIdle());
+      await tester.pump();
+      expect(find.byType(ml.MapLibreMap), findsOneWidget);
+
+      final context = tester.element(find.byType(SurgoMap));
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('covering page')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ml.MapLibreMap), findsNothing);
+      expect(platform.states, hasLength(1));
+
+      Navigator.of(tester.element(find.text('covering page'))).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(ml.MapLibreMap), findsOneWidget);
+      expect(platform.states, hasLength(2));
       expect(tester.takeException(), isNull);
     });
   }, skip: !_hasKey);
