@@ -153,6 +153,7 @@ class PasuyoTaskScreen extends StatelessWidget {
                         startLabel: 'Pickup',
                         endLabel: 'Drop-off',
                         helperPoint: helper?.position,
+                        routeHelper: AppState.instance.usesHostedRideDispatch,
                         helperLabel: helper?.name ?? 'Helper',
                       ),
                     ],

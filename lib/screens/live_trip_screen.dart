@@ -5,6 +5,7 @@ import '../repositories/repository_failure.dart';
 import '../repositories/repository_registry.dart';
 import '../services/money.dart';
 import '../services/ride_tracking.dart';
+import '../services/routed_link.dart';
 import '../state/app_state.dart';
 import '../state/ride_status.dart';
 import '../theme/app_colors.dart';
@@ -28,10 +29,15 @@ class _LiveTripScreenState extends State<LiveTripScreen> {
   String? _trackedRiderId;
   String? _trackedUserId;
 
+  /// Road-following rider -> pickup link while the rider is approaching.
+  final RoutedLink _riderLink = RoutedLink();
+  String? _riderLinkSignature;
+
   @override
   void initState() {
     super.initState();
     AppState.instance.addListener(_scheduleTrackingSync);
+    _riderLink.addListener(_onRiderLinkChanged);
     _scheduleTrackingSync();
   }
 
@@ -125,8 +131,34 @@ class _LiveTripScreenState extends State<LiveTripScreen> {
   @override
   void dispose() {
     AppState.instance.removeListener(_scheduleTrackingSync);
+    _riderLink.removeListener(_onRiderLinkChanged);
+    _riderLink.dispose();
     _tracking?.dispose();
     super.dispose();
+  }
+
+  void _onRiderLinkChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Re-routes the approach link only when the rider has moved far enough for
+  /// [RoutedLink] to consider a new request worthwhile.
+  void _syncRiderLink(
+    MapPoint pickup,
+    MapPoint? rider, {
+    required bool enabled,
+  }) {
+    final active = enabled && rider != null;
+    final signature = active
+        ? '${pickup.latitude},${pickup.longitude}|'
+              '${rider.latitude},${rider.longitude}'
+        : 'off';
+    if (signature == _riderLinkSignature) return;
+    _riderLinkSignature = signature;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _riderLink.sync(start: pickup, end: rider, enabled: active);
+    });
   }
 
   void _showSosDialog(BuildContext context) {
@@ -334,6 +366,18 @@ class _LiveTripScreenState extends State<LiveTripScreen> {
         ? 'Last shared presence · trip GPS unavailable'
         : 'Rider location unavailable';
 
+    // The green connection only means something while the rider is coming to
+    // the pickup. It is routed on roads, not drawn as a straight estimate.
+    final linkActive = switch (activeRide.status) {
+      RideStatus.accepted ||
+      RideStatus.headingToPickup ||
+      RideStatus.arrived => true,
+      _ => false,
+    };
+    final linkRider = hosted ? hostedPosition : demoDriverPosition;
+    _syncRiderLink(pickupPoint, linkRider, enabled: hosted && linkActive);
+    final riderLink = _riderLink.points;
+
     final tripRoute =
         state.rideRouting.route?.points ??
         (activeRide.pickupLatitude != null &&
@@ -453,9 +497,7 @@ class _LiveTripScreenState extends State<LiveTripScreen> {
             route: [pickupPoint, destinationPoint],
             routeIsEstimate: state.rideRouting.route == null,
             routeColor: const Color(0xFF4A90E2),
-            secondaryRoute: hostedPosition != null
-                ? [pickupPoint, hostedPosition]
-                : const <MapPoint>[],
+            secondaryRoute: riderLink,
             secondaryRouteColor: AppColors.success,
           ),
           sheet: SingleChildScrollView(

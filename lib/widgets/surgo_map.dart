@@ -298,12 +298,24 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
     });
     if (_hasMapTilerKey) _startLoadTimeout();
     if (_hasMapTilerKey && kIsWeb) {
-      // The engine's ready signals are unreliable on web (some maps paint
-      // without ever reporting style-loaded or idle). Never leave a false
-      // failure over a working map: let the overlay clear on its own.
-      _readyTimer = Timer(const Duration(milliseconds: 2500), _markReady);
+      // The web engine occasionally paints without emitting a late idle event.
+      // Keep the loading overlay until the style has actually loaded; revealing
+      // the canvas earlier is what made a slow style request look like a black
+      // map. The 15 s watchdog still exposes a Retry button if it never loads.
+      _armWebReadyTimer();
     }
     if (widget.showUserLocation) _resolveUserLocation(recenter: false);
+  }
+
+  /// Gives the style and its first visible tiles a moment to paint before
+  /// hiding the loading overlay on web. Unlike a blind timer, this does nothing
+  /// while the style is still missing.
+  void _armWebReadyTimer() {
+    _readyTimer?.cancel();
+    _readyTimer = Timer(
+      const Duration(seconds: 4),
+      () => _markReady(requireStyle: true),
+    );
   }
 
   void _startLoadTimeout() {
@@ -315,8 +327,11 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
     });
   }
 
-  void _markReady() {
+  void _markReady({bool requireStyle = false}) {
     if (!mounted || !_waitingForIdle) return;
+    // A camera-idle event can arrive before the style document does. Only the
+    // stronger idle event is allowed to finish the load without a style.
+    if (requireStyle && !_styleLoaded) return;
     debugPrint(
       'SURGO_MAP_EVENT markReady style=$_styleLoaded camera=$_cameraIdle',
     );
@@ -346,9 +361,7 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
     });
     _startLoadTimeout();
     _readyTimer?.cancel();
-    if (kIsWeb) {
-      _readyTimer = Timer(const Duration(milliseconds: 2500), _markReady);
-    }
+    if (kIsWeb) _armWebReadyTimer();
   }
 
   @override
@@ -831,9 +844,7 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
           _routeSourcesReady = false;
           _startLoadTimeout();
           _readyTimer?.cancel();
-          if (kIsWeb) {
-            _readyTimer = Timer(const Duration(milliseconds: 2500), _markReady);
-          }
+          if (kIsWeb) _armWebReadyTimer();
           setState(() {
             _waitingForIdle = true;
             _loadTimedOut = false;
@@ -848,7 +859,6 @@ class _SurgoMapState extends State<SurgoMap> with TickerProviderStateMixin {
             _routeSourcesReady = true;
             _syncRouteFeatures();
             _syncSecondaryFeatures();
-            if (_cameraIdle) _markReady();
           });
         },
         onEvent: (event) {

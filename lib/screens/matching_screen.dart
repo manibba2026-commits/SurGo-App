@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/db_models.dart';
 import '../repositories/repository_failure.dart';
 import '../services/money.dart';
+import '../services/routed_link.dart';
 import '../state/app_state.dart';
 import '../state/ride_match.dart';
 import '../state/ride_status.dart';
@@ -66,6 +67,11 @@ class _MatchingScreenState extends State<MatchingScreen> {
   int _focusRevision = 0;
   String? _focusedRiderId;
 
+  /// The green rider -> pickup connection, snapped to roads instead of drawing
+  /// a straight line across buildings and lots.
+  final RoutedLink _riderLink = RoutedLink();
+  String? _riderLinkSignature;
+
   @override
   void initState() {
     super.initState();
@@ -74,6 +80,7 @@ class _MatchingScreenState extends State<MatchingScreen> {
     _observedStatus = request?.status;
     _observedRiderId = request?.riderId;
     state.addListener(_onRequestChanged);
+    _riderLink.addListener(_onRiderLinkChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final request = state.myRideRequest;
@@ -90,7 +97,33 @@ class _MatchingScreenState extends State<MatchingScreen> {
   @override
   void dispose() {
     state.removeListener(_onRequestChanged);
+    _riderLink.removeListener(_onRiderLinkChanged);
+    _riderLink.dispose();
     super.dispose();
+  }
+
+  void _onRiderLinkChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Keeps the rider link in sync without making a routing request from build.
+  /// The signature check means a rebuild caused by the route itself is a no-op.
+  void _syncRiderLink(MapPoint? pickup, MapRider? rider) {
+    final end = rider?.position;
+    // Routing is a hosted Geoapify function. Mock/demo builds keep the rider
+    // marker but omit the green link rather than drawing a straight guess.
+    final enabled =
+        state.usesHostedRideDispatch && pickup != null && end != null;
+    final signature = !enabled
+        ? 'off'
+        : '${pickup.latitude},${pickup.longitude}|'
+              '${end.latitude},${end.longitude}';
+    if (signature == _riderLinkSignature) return;
+    _riderLinkSignature = signature;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _riderLink.sync(start: pickup, end: end, enabled: enabled);
+    });
   }
 
   /// Follows the passenger's request into the live trip the moment the rider
@@ -403,9 +436,8 @@ class _MatchingScreenState extends State<MatchingScreen> {
     // stay on the map: keep resolving them from the local snapshot (or the
     // seeded fleet) for the whole request, not only while searching.
     final rider = proposal?.rider ?? _riderFor(request.riderId);
-    final riderLink = pickup != null && rider != null
-        ? <MapPoint>[pickup, rider.position]
-        : const <MapPoint>[];
+    _syncRiderLink(pickup, rider);
+    final riderLink = _riderLink.points;
     return SbFlowScaffold(
       title: title,
       stateKey: stateKey,
@@ -709,9 +741,11 @@ class _MatchingScreenState extends State<MatchingScreen> {
             route: state.rideRouting.route?.points ?? const [],
             startLabel: 'Pickup',
             endLabel: 'Destination',
-            // Green line from the pickup to this rider, alongside the blue
-            // pickup -> destination route.
+            // Green road link from the pickup to this rider, alongside the
+            // blue pickup -> destination route.
             helperPoint: proposal.rider.position,
+            helperRoute: _riderLink.points,
+            routeHelper: false,
             helperLabel: proposal.riderName,
           ),
         ],

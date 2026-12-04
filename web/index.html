@@ -57,18 +57,17 @@
   <link rel="stylesheet" href="vendor/maplibre-gl-5.6.1/maplibre-gl.css">
   <script src="vendor/maplibre-gl-5.6.1/maplibre-gl.js"></script>
   <script>
-    // iOS Safari reloads tabs that use too much GPU/tile memory. SurGo may
-    // briefly have more than one MapLibre map during a ride request, so every
-    // map gets a smaller tile cache and no cross-fade work. Explicit options
+    // iOS Safari reloads tabs that use too much GPU/tile memory. SurGo keeps a
+    // single live map on this screen, so cap the tile cache without disabling
+    // retries for tiles that fail on a weak mobile connection. Explicit options
     // from the Dart side still win.
     (function () {
       var lib = window.maplibregl;
       if (!lib || !lib.Map) return;
       var NativeMap = lib.Map;
       var defaults = {
-        maxTileCacheSize: 40,
+        maxTileCacheSize: 100,
         fadeDuration: 0,
-        refreshExpiredTiles: false,
         collectResourceTiming: false,
         renderWorldCopies: false,
         antialias: false,
@@ -83,6 +82,7 @@
         return new NativeMap(merged);
       }
       SurGoMap.prototype = NativeMap.prototype;
+      Object.setPrototypeOf(SurGoMap, NativeMap);
       lib.Map = SurGoMap;
     })();
   </script>
